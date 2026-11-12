@@ -1,0 +1,127 @@
+"""Centralized configuration and strict zero-budget settings."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+from typing import List
+
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+
+
+class Settings(BaseSettings):
+    """Application settings loaded from environment variables and .env."""
+
+    model_config = SettingsConfigDict(
+        env_file=str(BASE_DIR / ".env"),
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    # Strict Cost Control
+    ZERO_BUDGET_MODE: bool = Field(default=True)
+    PAID_APIS_ENABLED: bool = Field(default=False)
+
+    # Application & Security
+    APP_NAME: str = Field(default="Animal Story AI Studio")
+    APP_ENV: str = Field(default="development")
+    HOST: str = Field(default="127.0.0.1")
+    PORT: int = Field(default=8000)
+    DASHBOARD_AUTH_ENABLED: bool = Field(default=False)
+    DASHBOARD_USERNAME: str = Field(default="admin")
+    DASHBOARD_PASSWORD: str = Field(default="changeme-local-only")
+    JWT_SECRET: str = Field(default="local-dev-secret-change-in-prod")
+    ALLOWED_ORIGINS: str = Field(
+        default="http://localhost:5173,http://127.0.0.1:5173,http://localhost:8000"
+    )
+
+    # Content & Scheduling
+    DEFAULT_LANGUAGE: str = Field(default="en")  # en | hi | bilingual
+    TIMEZONE: str = Field(default="Asia/Kolkata")
+    PUBLISH_TIME_IST: str = Field(default="19:00")
+    SCHEDULER_ENABLED: bool = Field(default=True)
+    UPLOAD_MODE: str = Field(default="manual_approval")  # manual_approval | private_test | auto_public
+    MADE_FOR_KIDS: bool = Field(default=False)
+
+    # Video Specifications (9:16 YouTube Shorts)
+    VIDEO_WIDTH: int = Field(default=1080)
+    VIDEO_HEIGHT: int = Field(default=1920)
+    VIDEO_FPS: int = Field(default=24)
+    VIDEO_MIN_DURATION: float = Field(default=40.0)
+    VIDEO_MAX_DURATION: float = Field(default=60.0)
+
+    # Free Local AI Providers
+    OLLAMA_BASE_URL: str = Field(default="http://localhost:11434")
+    OLLAMA_MODEL: str = Field(default="llama3.2")
+    COMFYUI_URL: str = Field(default="http://localhost:8188")
+    PIPER_BIN: str = Field(default="piper")
+    BLENDER_BIN: str = Field(default="blender")
+
+    # Optional Free-Tier External APIs
+    GEMINI_API_KEY: str = Field(default="")
+    GEMINI_MODEL: str = Field(default="gemini-2.5-flash")
+    GEMINI_DAILY_FREE_LIMIT: int = Field(default=20)
+    HF_API_TOKEN: str = Field(default="")
+
+    # YouTube Data & Analytics API
+    YOUTUBE_CLIENT_SECRETS_FILE: str = Field(default="database/client_secrets.json")
+    YOUTUBE_TOKEN_FILE: str = Field(default="database/youtube_token.json")
+    YOUTUBE_OAUTH_REDIRECT_URI: str = Field(
+        default="http://127.0.0.1:8000/api/youtube/oauth/callback"
+    )
+
+    # Paths
+    @property
+    def base_dir(self) -> Path:
+        return BASE_DIR
+
+    @property
+    def database_dir(self) -> Path:
+        path = BASE_DIR / "database"
+        path.mkdir(parents=True, exist_ok=True)
+        return path
+
+    @property
+    def database_url(self) -> str:
+        return f"sqlite:///{self.database_dir / 'animal_stories.db'}"
+
+    @property
+    def logs_dir(self) -> Path:
+        path = BASE_DIR / "logs"
+        path.mkdir(parents=True, exist_ok=True)
+        return path
+
+    @property
+    def assets_dir(self) -> Path:
+        path = BASE_DIR / "assets"
+        for sub in ("characters", "backgrounds", "music", "sound_effects"):
+            (path / sub).mkdir(parents=True, exist_ok=True)
+        return path
+
+    @property
+    def generated_dir(self) -> Path:
+        path = BASE_DIR / "generated"
+        for sub in ("scripts", "scenes", "audio", "videos", "thumbnails"):
+            (path / sub).mkdir(parents=True, exist_ok=True)
+        return path
+
+    @property
+    def allowed_origins_list(self) -> List[str]:
+        return [o.strip() for o in self.ALLOWED_ORIGINS.split(",") if o.strip()]
+
+    @property
+    def youtube_client_secrets_path(self) -> Path:
+        p = Path(self.YOUTUBE_CLIENT_SECRETS_FILE)
+        return p if p.is_absolute() else BASE_DIR / p
+
+    @property
+    def youtube_token_path(self) -> Path:
+        p = Path(self.YOUTUBE_TOKEN_FILE)
+        return p if p.is_absolute() else BASE_DIR / p
+
+
+settings = Settings()

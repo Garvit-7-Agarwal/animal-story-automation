@@ -1,0 +1,77 @@
+"""FastAPI Application Entrypoint with Security, Rate Limiting, Scheduler & Static Media."""
+
+from __future__ import annotations
+
+import logging
+import time
+from collections import defaultdict
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Dict, List
+
+from fastapi import FastAPI, Request, Response
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
+
+from backend.api.routes import router
+from backend.character_manager import CharacterManager
+from backend.config import settings
+from backend.database import db_session, init_db
+from backend.scheduler import scheduler_service
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+    handlers=[
+        logging.StreamHandler(),
+        logging.FileHandler(settings.logs_dir / "app.log", encoding="utf-8"),
+    ],
+)
+
+_rate_buckets: Dict[str, List[float]] = defaultdict(list)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    init_db()
+    with db_session() as db:
+        CharacterManager(db).seed_universe()
+    scheduler_service.start()
+    yield
+    scheduler_service.shutdown()
+
+
+app = FastAPI(title=settings.APP_NAME, version="1.0.0", lifespan=lifespan)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.allowed_origins_list,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+@app.middleware("http")
+async def rate_limit_middleware(request: Request, call_next):
+    if request.url.path.startswith("/api/"):
+        ip = request.client.host if request.client else "local"
+        now = time.time()
+        bucket = [t for t in _rate_buckets[ip] if now - t < 60.0]
+        if len(bucket) >= 180:
+            return Response(content='{"detail":"Rate limit exceeded"}', status_code=429, media_type="application/json")
+        bucket.append(now)
+        _rate_buckets[ip] = bucket
+    return await call_next(request)
+
+
+app.include_router(router)
+
+# Serve generated videos, thumbnails, scenes, audio, and character reference images
+app.mount("/media/generated", StaticFiles(directory=str(settings.generated_dir)), name="generated_media")
+app.mount("/media/assets", StaticFiles(directory=str(settings.assets_dir)), name="assets_media")
+
+# Serve built React frontend in production if available
+frontend_dist = settings.base_dir / "frontend" / "dist"
+if frontend_dist.exists():
+    app.mount("/", StaticFiles(directory=str(frontend_dist), html=True), name="frontend")

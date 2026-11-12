@@ -1,0 +1,229 @@
+"""Comprehensive end-to-end test suite for Animal Story AI Studio."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+import pytest
+from fastapi.testclient import TestClient
+
+from backend.analytics_collector import AnalyticsCollector
+from backend.audience_analyzer import AudienceAnalyzer
+from backend.character_manager import CharacterManager
+from backend.cost_manager import CostGuardError, CostManager
+from backend.database import SessionLocal, Story, Video, init_db
+from backend.main import app
+from backend.quality_checker import QualityChecker
+from backend.recommendation_engine import RecommendationEngine
+from backend.story_engine import StoryEngine
+from backend.thumbnail_generator import ThumbnailGenerator
+from backend.video_editor import VideoEditor
+from backend.video_generator import VideoGenerator
+from backend.youtube_uploader import YouTubeUploader
+
+
+@pytest.fixture(scope="module", autouse=True)
+def setup_db():
+    init_db()
+
+
+def test_cost_guard_blocks_paid_apis():
+    db = SessionLocal()
+    try:
+        cm = CostManager(db)
+        allowed, reason = cm.can_use_provider("gemini_veo_paid")
+        assert allowed is False
+        assert "blocked" in reason.lower()
+        with pytest.raises(CostGuardError):
+            cm.require_provider("gemini_veo_paid")
+        assert cm.can_use_provider("procedural_2d_canvas")[0] is True
+        assert cm.can_use_provider("ollama")[0] is True
+    finally:
+        db.close()
+
+
+def test_character_universe_persistence():
+    db = SessionLocal()
+    try:
+        mgr = CharacterManager(db)
+        chars = mgr.seed_universe()
+        assert len(chars) >= 10
+        momo = mgr.get_by_slug("momo")
+        assert momo is not None
+        assert momo.is_primary is True
+        assert Path(momo.reference_artwork_path).exists()
+        rels = mgr.get_relationships()
+        assert len(rels) >= 5
+    finally:
+        db.close()
+
+
+def test_story_generation_en_and_hi():
+    db = SessionLocal()
+    try:
+        eng = StoryEngine(db)
+        st_en = eng.generate_story(category="funny_animal", language="en")
+        st_hi = eng.generate_story(category="emotional_friendship", language="hi")
+        assert st_en.id != st_hi.id
+        assert st_en.story_hash != st_hi.story_hash
+        assert len(st_en.scenes) >= 5
+        assert len(st_hi.scenes) >= 5
+    finally:
+        db.close()
+
+
+def test_full_video_production_and_qa():
+    db = SessionLocal()
+    try:
+        eng = StoryEngine(db)
+        story = eng.generate_story(category="jungle_adventure", language="en")
+        # Shorten scene durations slightly for fast unit test execution while verifying real FFmpeg output
+        for sc in story.scenes:
+            sc.duration_sec = 3.0
+        db.commit()
+
+        provider = VideoGenerator(db).render_story_scenes(story)
+        assert provider in ("procedural_2d_canvas", "blender_3d")
+
+        video = VideoEditor(db).assemble_video(story)
+        assert Path(video.file_path).exists()
+
+        ThumbnailGenerator(db).generate_thumbnail_and_seo(story, video)
+        assert Path(video.thumbnail_path).exists()
+        assert "#Shorts" in video.title
+
+        qa = QualityChecker(db).check_video(video)
+        assert qa["is_vertical_9_16"] is True
+        assert qa["has_audio"] is True
+        assert qa["width"] == 1080
+        assert qa["height"] == 1920
+        assert qa["passed"] is True
+    finally:
+        db.close()
+
+
+def test_audience_intelligence_and_recommendations():
+    db = SessionLocal()
+    try:
+        seeded = AnalyticsCollector(db).seed_sample_analytics_for_testing()
+        assert seeded >= 1
+        analysis = AudienceAnalyzer(db).analyze()
+        assert analysis["has_data"] is True
+        assert analysis["total_views_28d"] > 0
+
+        rec = RecommendationEngine(db)
+        upd = rec.update_preferences_from_analytics()
+        assert upd["updated"] >= 1
+        plan = rec.recommend_next_story_plan()
+        assert "category" in plan
+        assert "momo" in plan["character_slugs"]
+    finally:
+        db.close()
+
+
+def test_youtube_uploader_mock_and_duplicate_guard():
+    db = SessionLocal()
+    try:
+        video = db.query(Video).filter(Video.qa_passed.is_(True)).order_by(Video.id.desc()).first()
+        assert video is not None
+        uploader = YouTubeUploader(db)
+
+        # Manual approval mode blocks automatic upload
+        res_mode = uploader.process_upload_by_mode(video, force_approve=False)
+        assert res_mode["status"] == "pending_approval"
+
+        # Mocked YouTube Data API v3 upload
+        fake_creds = MagicMock()
+        fake_creds.valid = True
+        fake_yt = MagicMock()
+        fake_req = MagicMock()
+        fake_req.next_chunk.return_value = (None, {"id": "MOCK_YT_ID_123"})
+        fake_yt.videos.return_value.insert.return_value = fake_req
+
+        with patch.object(uploader, "_load_credentials", return_value=fake_creds), patch(
+            "backend.youtube_uploader.build", return_value=fake_yt
+        ):
+            res_up = uploader.upload_video(video, privacy_status="private")
+            assert res_up["youtube_video_id"] == "MOCK_YT_ID_123"
+            assert res_up["status"] == "uploaded_private"
+
+            # Duplicate upload must be prevented
+            res_dup = uploader.upload_video(video, privacy_status="private")
+            assert res_dup["status"] == "already_uploaded"
+
+            # Reset mock id so local test DB stays clean
+            video.youtube_video_id = None
+            video.youtube_url = ""
+            video.upload_status = "pending_approval"
+            db.commit()
+    finally:
+        db.close()
+
+
+def test_fastapi_endpoints():
+    with TestClient(app) as client:
+        assert client.get("/api/health").status_code == 200
+        assert client.get("/api/overview").status_code == 200
+        assert len(client.get("/api/characters").json()["characters"]) >= 10
+        assert client.get("/api/costs/summary").json()["zero_budget_mode"] is True
+        assert client.get("/api/audience/intelligence").status_code == 200
+        assert client.get("/api/automation/status").status_code == 200
+
+
+def test_youtube_oauth_pkce_callback_and_refresh(tmp_path):
+    from urllib.parse import parse_qs, urlparse
+    from backend.config import settings
+
+    db = SessionLocal()
+    try:
+        uploader = YouTubeUploader(db)
+        # 1. Generate auth URL -> persists PKCE code_verifier keyed by state
+        auth_url = uploader.get_oauth_authorization_url()
+        parsed = urlparse(auth_url)
+        qs = parse_qs(parsed.query)
+        assert "state" in qs
+        assert "code_challenge" in qs
+        state = qs["state"][0]
+
+        pkce_file = uploader._pkce_state_path()
+        assert pkce_file.exists()
+
+        # 2. Mock Flow.fetch_token & YouTube channels().list() while verifying code_verifier is restored
+        captured = {}
+
+        def fake_fetch_token(self_flow, code=None):
+            captured["code"] = code
+            captured["code_verifier"] = getattr(self_flow, "code_verifier", None)
+            self_flow.oauth2session.token = {
+                "access_token": "t1",
+                "refresh_token": "r1",
+                "token_type": "Bearer",
+                "expires_in": 3600,
+                "expires_at": 4102444800,
+            }
+
+        fake_yt = MagicMock()
+        fake_yt.channels.return_value.list.return_value.execute.return_value = {
+            "items": [{"id": "UC_TEST_123", "snippet": {"title": "Momo Animal Stories"}, "statistics": {"subscriberCount": "10"}}]
+        }
+
+        temp_token = tmp_path / "youtube_token.json"
+        with patch.object(type(settings), "youtube_token_path", new=property(lambda _: temp_token)), patch(
+            "google_auth_oauthlib.flow.Flow.fetch_token", new=fake_fetch_token
+        ), patch("backend.youtube_uploader.build", return_value=fake_yt):
+            with TestClient(app) as client:
+                # Error param returns clean 400 HTML (never 500)
+                err_resp = client.get("/api/youtube/oauth/callback?error=access_denied")
+                assert err_resp.status_code == 400
+                assert "access_denied" in err_resp.text
+
+                # Valid callback exchanges code with restored PKCE code_verifier
+                ok_resp = client.get(f"/api/youtube/oauth/callback?code=AUTH_CODE_XYZ&state={state}")
+                assert ok_resp.status_code == 200
+                assert "Momo Animal Stories" in ok_resp.text
+                assert captured["code"] == "AUTH_CODE_XYZ"
+                assert captured["code_verifier"] is not None
+                assert temp_token.exists()
+    finally:
+        db.close()
