@@ -41,8 +41,12 @@ class YouTubeUploader:
         self.cost_manager = CostManager(db)
 
     def get_connection_status(self) -> Dict[str, Any]:
-        secrets_exists = settings.youtube_client_secrets_path.exists()
+        secrets_path = settings.youtube_client_secrets_path
+        secrets_exists = secrets_path.is_file()
         token_exists = settings.youtube_token_path.exists()
+        source_label = "none"
+        if secrets_exists:
+            source_label = "render_secret_files" if "/etc/secrets" in str(secrets_path) else "local_database"
         creds = self._load_credentials()
         connected = bool(creds and creds.valid)
         channel_info = None
@@ -64,6 +68,7 @@ class YouTubeUploader:
 
         return {
             "client_secrets_configured": secrets_exists,
+            "client_secrets_source": source_label,
             "token_present": token_exists,
             "connected": connected,
             "channel": channel_info,
@@ -117,10 +122,12 @@ class YouTubeUploader:
 
     def get_oauth_authorization_url(self) -> str:
         secrets_path = settings.youtube_client_secrets_path
-        if not secrets_path.exists():
+        if not secrets_path.is_file():
             raise FileNotFoundError(
-                f"Missing OAuth client secrets file at {secrets_path}. "
-                "Download it from Google Cloud Console -> APIs & Services -> Credentials."
+                "Missing YouTube OAuth client secrets file. "
+                "For Render deployment: Add a Secret File in Render Dashboard -> Environment -> Secret Files "
+                "named 'client_secrets.json' (mounted at /etc/secrets/client_secrets.json). "
+                "For local development: Place your downloaded OAuth client secrets file in 'database/client_secrets.json'."
             )
         flow = Flow.from_client_secrets_file(
             str(secrets_path),
@@ -139,8 +146,12 @@ class YouTubeUploader:
 
     def exchange_oauth_code(self, code: str, state: Optional[str] = None) -> Dict[str, Any]:
         secrets_path = settings.youtube_client_secrets_path
-        if not secrets_path.exists():
-            raise FileNotFoundError(f"Missing OAuth client secrets file at {secrets_path}.")
+        if not secrets_path.is_file():
+            raise FileNotFoundError(
+                "Missing YouTube OAuth client secrets file. "
+                "Please configure 'client_secrets.json' in Render Secret Files (/etc/secrets/client_secrets.json) "
+                "or locally in 'database/client_secrets.json'."
+            )
 
         flow = Flow.from_client_secrets_file(
             str(secrets_path),

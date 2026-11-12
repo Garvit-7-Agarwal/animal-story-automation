@@ -814,8 +814,8 @@ export default function App() {
               <p style={{ fontSize: '0.82rem', color: 'var(--muted)', marginBottom: 14 }}>
                 Client Secrets:{' '}
                 {overview?.youtube?.client_secrets_configured
-                  ? 'Found (database/client_secrets.json)'
-                  : 'Missing — place OAuth client_secrets.json in database/'}
+                  ? `Configured (${overview.youtube.client_secrets_source === 'render_secret_files' ? 'Render Secret Files: /etc/secrets' : 'database/client_secrets.json'})`
+                  : 'Missing — add client_secrets.json in Render Secret Files (/etc/secrets) or database/'}
               </p>
               <button className="btn btn-primary" onClick={handleConnectYouTube}>
                 <Play size={14} /> Connect YouTube OAuth 2.0

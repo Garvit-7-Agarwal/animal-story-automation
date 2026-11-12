@@ -115,8 +115,27 @@ class Settings(BaseSettings):
 
     @property
     def youtube_client_secrets_path(self) -> Path:
-        p = Path(self.YOUTUBE_CLIENT_SECRETS_FILE)
-        return p if p.is_absolute() else BASE_DIR / p
+        """Resolve client_secrets.json location:
+
+        1. Render Secret Files: /etc/secrets/client_secrets.json
+        2. Configured custom path via YOUTUBE_CLIENT_SECRETS_FILE (if exists)
+        3. Local development fallback: database/client_secrets.json
+        """
+        # 1. Render Secret Files mount path
+        render_secret = Path("/etc/secrets/client_secrets.json")
+        if render_secret.is_file():
+            return render_secret
+
+        # 2. Configured path from environment (if set and exists)
+        if self.YOUTUBE_CLIENT_SECRETS_FILE:
+            custom_path = Path(self.YOUTUBE_CLIENT_SECRETS_FILE)
+            resolved_custom = custom_path if custom_path.is_absolute() else BASE_DIR / custom_path
+            if resolved_custom.is_file():
+                return resolved_custom
+
+        # 3. Local development fallback
+        default_local = BASE_DIR / "database" / "client_secrets.json"
+        return default_local
 
     @property
     def youtube_token_path(self) -> Path:

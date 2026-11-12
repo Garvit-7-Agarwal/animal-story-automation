@@ -333,3 +333,48 @@ def test_youtube_oauth_pkce_callback_and_refresh(tmp_path):
                 assert temp_token.exists()
     finally:
         db.close()
+
+
+def test_youtube_client_secrets_resolution_and_missing_error(tmp_path):
+    from backend.config import Settings, settings
+    from backend.youtube_uploader import YouTubeUploader
+
+    # 1. Test Render Secret Files resolution precedence (/etc/secrets/client_secrets.json)
+    render_mock = tmp_path / "render_secrets" / "client_secrets.json"
+    render_mock.parent.mkdir(parents=True, exist_ok=True)
+    render_mock.write_text('{"web":{"client_id":"test"}}', encoding="utf-8")
+
+    real_path = Path
+    def mock_path_builder(arg):
+        if str(arg) == "/etc/secrets/client_secrets.json":
+            return render_mock
+        return real_path(arg)
+
+    with patch("backend.config.Path", side_effect=mock_path_builder):
+        s = Settings()
+        assert s.youtube_client_secrets_path == render_mock
+
+    # 2. Test missing client_secrets error message and safe status
+    db = SessionLocal()
+    try:
+        nonexistent = tmp_path / "nonexistent" / "client_secrets.json"
+        with patch.object(type(settings), "youtube_client_secrets_path", new=property(lambda _: nonexistent)):
+            uploader = YouTubeUploader(db)
+            status = uploader.get_connection_status()
+            assert status["client_secrets_configured"] is False
+            assert status["client_secrets_source"] == "none"
+
+            with pytest.raises(FileNotFoundError) as exc_info:
+                uploader.get_oauth_authorization_url()
+            err_msg = str(exc_info.value)
+            assert "Secret Files" in err_msg
+            assert "/etc/secrets/client_secrets.json" in err_msg
+            assert "database/client_secrets.json" in err_msg
+            # Ensure no secret values leaked in message
+            assert "client_secret" not in err_msg.lower() or "missing" in err_msg.lower()
+
+            with pytest.raises(FileNotFoundError) as exc_info_exchange:
+                uploader.exchange_oauth_code("test_code")
+            assert "Secret Files" in str(exc_info_exchange.value)
+    finally:
+        db.close()
