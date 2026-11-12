@@ -187,13 +187,15 @@ def test_frontend_production_serving_and_spa_fallback():
         assert '<div id="root"></div>' in resp_spa.text
 
         # 3. Static assets (/assets/index-*.js, /assets/index-*.css) are served
+        js_files = list(Path("frontend/dist/assets").glob("*.js"))
+        assert len(js_files) >= 1
+        resp_js = client.get(f"/assets/{js_files[0].name}")
+        assert resp_js.status_code == 200
+        assert "javascript" in resp_js.headers.get("content-type", "")
+
         resp_css = client.get("/assets/index-CVhRnE30.css")
         assert resp_css.status_code == 200
         assert "text/css" in resp_css.headers.get("content-type", "")
-
-        resp_js = client.get("/assets/index-1vNsTIpP.js")
-        assert resp_js.status_code == 200
-        assert "javascript" in resp_js.headers.get("content-type", "")
 
         # 4. API 404 routes return JSON, not index.html
         resp_api_404 = client.get("/api/nonexistent_endpoint")
@@ -203,6 +205,76 @@ def test_frontend_production_serving_and_spa_fallback():
         # 5. OpenAPI docs /docs still work
         resp_docs = client.get("/docs")
         assert resp_docs.status_code == 200
+
+
+def test_authentication_flow_and_token_validation():
+    import datetime as dt
+    import jwt
+    from backend.config import settings
+
+    with TestClient(app) as client:
+        # 1. Invalid login credentials returns 401
+        bad_login = client.post("/api/auth/login", json={"username": "wrong_user", "password": "wrong_password"})
+        assert bad_login.status_code == 401
+        assert "Invalid" in bad_login.json()["detail"]
+
+        # 2. Valid login credentials returns 200 + Bearer token + access_token cookie
+        good_login = client.post(
+            "/api/auth/login",
+            json={"username": settings.DASHBOARD_USERNAME, "password": settings.DASHBOARD_PASSWORD},
+        )
+        assert good_login.status_code == 200
+        token_data = good_login.json()
+        assert "access_token" in token_data
+        token = token_data["access_token"]
+        assert "access_token" in good_login.cookies
+
+        # 3. Protected endpoint with DASHBOARD_AUTH_ENABLED=True
+        with patch.object(settings, "DASHBOARD_AUTH_ENABLED", True):
+            # Without token -> 401
+            client.cookies.clear()
+            resp_no_auth = client.get("/api/overview")
+            assert resp_no_auth.status_code == 401
+            assert "Missing Bearer token" in resp_no_auth.json()["detail"]
+
+            # With Bearer header -> 200
+            resp_bearer = client.get("/api/overview", headers={"Authorization": f"Bearer {token}"})
+            assert resp_bearer.status_code == 200
+            assert "today_story" in resp_bearer.json()
+
+            # With access_token Cookie -> 200
+            resp_cookie = client.get("/api/overview", cookies={"access_token": token})
+            assert resp_cookie.status_code == 200
+
+            # With invalid token string -> 401
+            resp_invalid = client.get("/api/overview", headers={"Authorization": "Bearer invalid_garbage_token"})
+            assert resp_invalid.status_code == 401
+            assert "Invalid" in resp_invalid.json()["detail"]
+
+            # With expired token -> 401 "Token expired"
+            expired_payload = {
+                "sub": settings.DASHBOARD_USERNAME,
+                "exp": dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=2),
+            }
+            expired_token = jwt.encode(expired_payload, settings.JWT_SECRET, algorithm="HS256")
+            resp_expired = client.get("/api/overview", headers={"Authorization": f"Bearer {expired_token}"})
+            assert resp_expired.status_code == 401
+            assert "expired" in resp_expired.json()["detail"].lower()
+
+            # 4. /api/auth/me checks
+            me_authed = client.get("/api/auth/me", headers={"Authorization": f"Bearer {token}"})
+            assert me_authed.status_code == 200
+            assert me_authed.json()["authenticated"] is True
+            assert me_authed.json()["username"] == settings.DASHBOARD_USERNAME
+
+            me_anon = client.get("/api/auth/me")
+            assert me_anon.status_code == 200
+            assert me_anon.json()["authenticated"] is False
+
+        # 5. Logout clears cookie
+        logout_resp = client.post("/api/auth/logout")
+        assert logout_resp.status_code == 200
+        assert logout_resp.json()["status"] == "logged_out"
 
 
 def test_youtube_oauth_pkce_callback_and_refresh(tmp_path):

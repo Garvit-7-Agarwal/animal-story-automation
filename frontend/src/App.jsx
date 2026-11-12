@@ -7,11 +7,14 @@ import {
   DollarSign,
   Film,
   History,
+  Lock,
+  LogOut,
   Play,
   RefreshCw,
   ShieldCheck,
   Sparkles,
   Upload,
+  User,
   Youtube,
 } from 'lucide-react';
 
@@ -25,11 +28,49 @@ const TABS = [
   { id: 'history', label: 'History', icon: History },
 ];
 
-async function api(path, options = {}) {
+const TOKEN_KEY = 'animal_story_access_token';
+
+function getStoredToken() {
+  try {
+    return sessionStorage.getItem(TOKEN_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+function setStoredToken(token) {
+  try {
+    if (token) {
+      sessionStorage.setItem(TOKEN_KEY, token);
+    } else {
+      sessionStorage.removeItem(TOKEN_KEY);
+    }
+  } catch {}
+}
+
+async function api(path, options = {}, onAuthError = null) {
+  const token = getStoredToken();
+  const headers = {
+    'Content-Type': 'application/json',
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    ...(options.headers || {}),
+  };
+
   const res = await fetch(path, {
-    headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
+    credentials: 'same-origin',
     ...options,
+    headers,
   });
+
+  if (res.status === 401) {
+    setStoredToken('');
+    if (onAuthError) {
+      onAuthError();
+    }
+    const err = await res.json().catch(() => ({ detail: 'Unauthorized' }));
+    throw new Error(err.detail || 'Session expired. Please log in.');
+  }
+
   if (!res.ok) {
     const err = await res.json().catch(() => ({ detail: res.statusText }));
     throw new Error(err.detail || 'Request failed');
@@ -41,6 +82,15 @@ export default function App() {
   const [tab, setTab] = useState('overview');
   const [toast, setToast] = useState('');
   const [loading, setLoading] = useState(false);
+
+  // Authentication State
+  const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [checkingAuth, setCheckingAuth] = useState(true);
+  const [currentUser, setCurrentUser] = useState('');
+  const [loginUsername, setLoginUsername] = useState('');
+  const [loginPassword, setLoginPassword] = useState('');
+  const [loginError, setLoginError] = useState('');
+  const [loginSubmitting, setLoginSubmitting] = useState(false);
 
   const [overview, setOverview] = useState(null);
   const [storiesData, setStoriesData] = useState({ categories: [], stories: [] });
@@ -61,17 +111,23 @@ export default function App() {
     setTimeout(() => setToast(''), 5000);
   };
 
+  const handleAuthFailure = () => {
+    setStoredToken('');
+    setIsAuthenticated(false);
+    setCurrentUser('');
+  };
+
   const loadAll = async () => {
     try {
       const [ov, st, ch, vd, au, at, cs, hs] = await Promise.all([
-        api('/api/overview'),
-        api('/api/stories'),
-        api('/api/characters'),
-        api('/api/videos'),
-        api('/api/audience/intelligence'),
-        api('/api/automation/status'),
-        api('/api/costs/summary'),
-        api('/api/history'),
+        api('/api/overview', {}, handleAuthFailure),
+        api('/api/stories', {}, handleAuthFailure),
+        api('/api/characters', {}, handleAuthFailure),
+        api('/api/videos', {}, handleAuthFailure),
+        api('/api/audience/intelligence', {}, handleAuthFailure),
+        api('/api/automation/status', {}, handleAuthFailure),
+        api('/api/costs/summary', {}, handleAuthFailure),
+        api('/api/history', {}, handleAuthFailure),
       ]);
       setOverview(ov);
       setStoriesData(st);
@@ -84,13 +140,67 @@ export default function App() {
       if (at?.scheduler?.publish_time_ist) setPublishTime(at.scheduler.publish_time_ist);
       if (at?.scheduler?.upload_mode) setUploadMode(at.scheduler.upload_mode);
     } catch (err) {
-      notify(`Error loading data: ${err.message}`);
+      if (err.message && (err.message.includes('Missing Bearer') || err.message.includes('expired') || err.message.includes('Unauthorized'))) {
+        handleAuthFailure();
+      } else {
+        notify(`Error loading data: ${err.message}`);
+      }
     }
   };
 
   useEffect(() => {
-    loadAll();
+    const checkAuthStatus = async () => {
+      try {
+        const me = await api('/api/auth/me', {}, handleAuthFailure);
+        if (!me.auth_enabled || me.authenticated) {
+          setIsAuthenticated(true);
+          setCurrentUser(me.username || 'admin');
+          await loadAll();
+        } else {
+          setIsAuthenticated(false);
+        }
+      } catch {
+        setIsAuthenticated(false);
+      } finally {
+        setCheckingAuth(false);
+      }
+    };
+    checkAuthStatus();
   }, []);
+
+  const handleLoginSubmit = async (e) => {
+    e.preventDefault();
+    setLoginError('');
+    setLoginSubmitting(true);
+    try {
+      const res = await api('/api/auth/login', {
+        method: 'POST',
+        body: JSON.stringify({
+          username: loginUsername.trim(),
+          password: loginPassword,
+        }),
+      });
+      setStoredToken(res.access_token);
+      setIsAuthenticated(true);
+      setCurrentUser(res.username || loginUsername.trim());
+      setLoginPassword('');
+      notify(`Signed in as ${res.username || loginUsername.trim()}`);
+      await loadAll();
+    } catch (err) {
+      setLoginError(err.message || 'Invalid username or password');
+    } finally {
+      setLoginSubmitting(false);
+    }
+  };
+
+  const handleLogout = async () => {
+    try {
+      await api('/api/auth/logout', { method: 'POST' });
+    } catch {}
+    handleAuthFailure();
+    setOverview(null);
+    notify('Signed out successfully.');
+  };
 
   const handleGenerateStory = async (fullPipeline = false) => {
     setLoading(true);
@@ -186,6 +296,72 @@ export default function App() {
     }
   };
 
+  if (checkingAuth) {
+    return (
+      <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--bg)' }}>
+        <p style={{ color: 'var(--muted)', fontSize: '0.95rem' }}>🐒 Connecting to Animal Story AI Studio...</p>
+      </div>
+    );
+  }
+
+  if (!isAuthenticated) {
+    return (
+      <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--bg)', padding: 20 }}>
+        <div className="card" style={{ maxWidth: 420, width: '100%', padding: '36px 32px', textAlign: 'center', boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.5)' }}>
+          <div style={{ fontSize: '2.5rem', marginBottom: 12 }}>🐒</div>
+          <h2 style={{ fontSize: '1.4rem', fontWeight: 700, marginBottom: 6 }}>Animal Story AI Studio</h2>
+          <p style={{ fontSize: '0.86rem', color: 'var(--muted)', marginBottom: 24 }}>Enter your dashboard credentials to access the studio.</p>
+
+          {loginError && (
+            <div style={{ background: 'rgba(239, 68, 68, 0.15)', border: '1px solid var(--danger)', color: '#fca5a5', padding: '10px 14px', borderRadius: 8, fontSize: '0.85rem', marginBottom: 18, textAlign: 'left' }}>
+              {loginError}
+            </div>
+          )}
+
+          <form onSubmit={handleLoginSubmit} style={{ display: 'grid', gap: 16, textAlign: 'left' }}>
+            <label>
+              <div style={{ fontSize: '0.8rem', color: 'var(--muted)', marginBottom: 6, display: 'flex', alignItems: 'center', gap: 6 }}>
+                <User size={14} /> Username
+              </div>
+              <input
+                type="text"
+                required
+                autoFocus
+                placeholder="e.g. admin"
+                value={loginUsername}
+                onChange={(e) => setLoginUsername(e.target.value)}
+                style={{ width: '100%' }}
+              />
+            </label>
+
+            <label>
+              <div style={{ fontSize: '0.8rem', color: 'var(--muted)', marginBottom: 6, display: 'flex', alignItems: 'center', gap: 6 }}>
+                <Lock size={14} /> Password
+              </div>
+              <input
+                type="password"
+                required
+                placeholder="Enter password"
+                value={loginPassword}
+                onChange={(e) => setLoginPassword(e.target.value)}
+                style={{ width: '100%' }}
+              />
+            </label>
+
+            <button
+              type="submit"
+              className="btn btn-primary"
+              style={{ width: '100%', justifyContent: 'center', padding: '12px 16px', marginTop: 8 }}
+              disabled={loginSubmitting}
+            >
+              {loginSubmitting ? 'Signing in...' : 'Sign In to Dashboard'}
+            </button>
+          </form>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="app-shell">
       <aside className="sidebar">
@@ -206,6 +382,18 @@ export default function App() {
             </button>
           );
         })}
+        <div style={{ marginTop: 'auto', borderTop: '1px solid var(--border)', paddingTop: 14 }}>
+          <div style={{ fontSize: '0.78rem', color: 'var(--muted)', marginBottom: 8, display: 'flex', alignItems: 'center', gap: 6 }}>
+            <User size={13} /> {currentUser || 'admin'}
+          </div>
+          <button
+            className="btn"
+            style={{ width: '100%', justifyContent: 'center', fontSize: '0.8rem', padding: '7px 10px' }}
+            onClick={handleLogout}
+          >
+            <LogOut size={13} /> Sign Out
+          </button>
+        </div>
       </aside>
 
       <main className="main-content">

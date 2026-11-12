@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import jwt
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.responses import HTMLResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel
@@ -35,14 +35,18 @@ security = HTTPBearer(auto_error=False)
 
 
 def require_auth(
+    request: Request,
     creds: Optional[HTTPAuthorizationCredentials] = Depends(security),
 ) -> None:
     if not settings.DASHBOARD_AUTH_ENABLED:
         return
-    if not creds:
+    token = creds.credentials if creds else request.cookies.get("access_token")
+    if not token:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Missing Bearer token")
     try:
-        jwt.decode(creds.credentials, settings.JWT_SECRET, algorithms=["HS256"])
+        jwt.decode(token, settings.JWT_SECRET, algorithms=["HS256"])
+    except jwt.ExpiredSignatureError:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Token expired")
     except Exception:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired token")
 
@@ -67,13 +71,18 @@ class AutomationConfigRequest(BaseModel):
 
 @router.get("/health")
 def health() -> Dict[str, Any]:
-    return {"status": "ok", "app": settings.APP_NAME, "zero_budget_mode": settings.ZERO_BUDGET_MODE}
+    return {
+        "status": "ok",
+        "app": settings.APP_NAME,
+        "zero_budget_mode": settings.ZERO_BUDGET_MODE,
+        "auth_enabled": settings.DASHBOARD_AUTH_ENABLED,
+    }
 
 
 @router.post("/auth/login")
-def login(payload: LoginRequest) -> Dict[str, Any]:
+def login(payload: LoginRequest, response: Response) -> Dict[str, Any]:
     if payload.username != settings.DASHBOARD_USERNAME or payload.password != settings.DASHBOARD_PASSWORD:
-        raise HTTPException(status_code=401, detail="Invalid credentials")
+        raise HTTPException(status_code=401, detail="Invalid username or password")
     token = jwt.encode(
         {
             "sub": payload.username,
@@ -82,7 +91,49 @@ def login(payload: LoginRequest) -> Dict[str, Any]:
         settings.JWT_SECRET,
         algorithm="HS256",
     )
-    return {"access_token": token, "token_type": "bearer"}
+    is_prod = settings.APP_ENV == "production"
+    response.set_cookie(
+        key="access_token",
+        value=token,
+        httponly=True,
+        max_age=86400,
+        expires=86400,
+        samesite="lax",
+        secure=is_prod,
+    )
+    return {
+        "access_token": token,
+        "token_type": "bearer",
+        "username": payload.username,
+        "auth_enabled": settings.DASHBOARD_AUTH_ENABLED,
+    }
+
+
+@router.post("/auth/logout")
+def logout(response: Response) -> Dict[str, Any]:
+    response.delete_cookie(key="access_token", httponly=True, samesite="lax")
+    return {"status": "logged_out"}
+
+
+@router.get("/auth/me")
+def get_auth_me(
+    request: Request,
+    creds: Optional[HTTPAuthorizationCredentials] = Depends(security),
+) -> Dict[str, Any]:
+    if not settings.DASHBOARD_AUTH_ENABLED:
+        return {"auth_enabled": False, "authenticated": True, "username": "admin"}
+    token = creds.credentials if creds else request.cookies.get("access_token")
+    if not token:
+        return {"auth_enabled": True, "authenticated": False, "username": None}
+    try:
+        payload = jwt.decode(token, settings.JWT_SECRET, algorithms=["HS256"])
+        return {
+            "auth_enabled": True,
+            "authenticated": True,
+            "username": payload.get("sub", "admin"),
+        }
+    except Exception:
+        return {"auth_enabled": True, "authenticated": False, "username": None}
 
 
 @router.get("/overview", dependencies=[Depends(require_auth)])
