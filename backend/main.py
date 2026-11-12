@@ -56,14 +56,30 @@ app.add_middleware(
 @app.middleware("http")
 async def rate_limit_middleware(request: Request, call_next):
     if request.url.path.startswith("/api/"):
-        ip = request.client.host if request.client else "local"
+        forwarded = request.headers.get("x-forwarded-for")
+        if forwarded:
+            ip = forwarded.split(",")[0].strip()
+        elif request.client:
+            ip = request.client.host
+        else:
+            ip = "local"
+
         now = time.time()
         bucket = [t for t in _rate_buckets[ip] if now - t < 60.0]
         if len(bucket) >= 180:
-            return Response(content='{"detail":"Rate limit exceeded"}', status_code=429, media_type="application/json")
+            return JSONResponse(status_code=429, content={"detail": "Rate limit exceeded. Please wait a moment."})
         bucket.append(now)
         _rate_buckets[ip] = bucket
     return await call_next(request)
+
+
+@app.exception_handler(Exception)
+async def global_exception_handler(request: Request, exc: Exception):
+    logging.getLogger("uvicorn.error").exception("Unhandled error on %s: %s", request.url.path, exc)
+    return JSONResponse(
+        status_code=500,
+        content={"detail": f"Server error: {str(exc)}"},
+    )
 
 
 app.include_router(router)

@@ -56,11 +56,16 @@ async function api(path, options = {}, onAuthError = null) {
     ...(options.headers || {}),
   };
 
-  const res = await fetch(path, {
-    credentials: 'same-origin',
-    ...options,
-    headers,
-  });
+  let res;
+  try {
+    res = await fetch(path, {
+      credentials: 'same-origin',
+      ...options,
+      headers,
+    });
+  } catch (netErr) {
+    throw new Error(netErr.message || 'Network connection failed');
+  }
 
   if (res.status === 401) {
     setStoredToken('');
@@ -72,8 +77,27 @@ async function api(path, options = {}, onAuthError = null) {
   }
 
   if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: res.statusText }));
-    throw new Error(err.detail || 'Request failed');
+    let errorMsg = '';
+    try {
+      const errJson = await res.json();
+      if (typeof errJson.detail === 'string') {
+        errorMsg = errJson.detail;
+      } else if (Array.isArray(errJson.detail)) {
+        errorMsg = errJson.detail.map((d) => d.msg || JSON.stringify(d)).join(', ');
+      } else if (errJson.message) {
+        errorMsg = errJson.message;
+      } else if (errJson.error) {
+        errorMsg = errJson.error;
+      } else {
+        errorMsg = JSON.stringify(errJson);
+      }
+    } catch {
+      try {
+        const text = await res.text();
+        errorMsg = text ? text.slice(0, 150) : '';
+      } catch {}
+    }
+    throw new Error(errorMsg || res.statusText || `Request failed with HTTP ${res.status}`);
   }
   return res.json();
 }
@@ -221,6 +245,42 @@ export default function App() {
       await loadAll();
     } catch (err) {
       notify(`Failed: ${err.message}`);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleGenerateFullShortNow = async () => {
+    setLoading(true);
+    notify(`Generating full Short (${genLang === 'hi' ? 'Hindi / हिन्दी' : 'English'})... Scripting & rendering video...`);
+    try {
+      const res = await api('/api/videos/generate-full', {
+        method: 'POST',
+        body: JSON.stringify({
+          category: genCat,
+          language: genLang,
+        }),
+      });
+      notify(res.message || `Short "${res.video?.title}" generated successfully!`);
+      setTab('video');
+      await loadAll();
+    } catch (err) {
+      notify(`Failed: ${err.message}`);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleRenderStoryVideo = async (storyId) => {
+    setLoading(true);
+    notify('Rendering video from story (generating frames, voiceovers, mixing soundtrack)...');
+    try {
+      const res = await api(`/api/stories/${storyId}/render-video`, { method: 'POST' });
+      notify(res.message || 'Video rendered successfully!');
+      setTab('video');
+      await loadAll();
+    } catch (err) {
+      notify(`Video render failed: ${err.message}`);
     } finally {
       setLoading(false);
     }
@@ -405,10 +465,10 @@ export default function App() {
             </button>
             <button
               className="btn btn-primary"
-              onClick={() => handleGenerateStory(true)}
+              onClick={handleGenerateFullShortNow}
               disabled={loading}
             >
-              <Sparkles size={15} /> Generate Full Short Now
+              <Sparkles size={15} /> {loading ? 'Rendering Short...' : 'Generate Full Short Now'}
             </button>
           </div>
         </div>
@@ -505,6 +565,9 @@ export default function App() {
           <>
             <div className="card" style={{ marginBottom: 20 }}>
               <h3><Sparkles size={18} /> Generate New Story</h3>
+              <p style={{ fontSize: '0.84rem', color: 'var(--muted)', marginBottom: 12 }}>
+                Select a theme and language. Scripts use simple child-friendly English or pure easy Hindi (सरल हिन्दी) with Momo and friends.
+              </p>
               <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}>
                 <select value={genCat} onChange={(e) => setGenCat(e.target.value)}>
                   {(storiesData.categories || []).map((c) => (
@@ -514,18 +577,18 @@ export default function App() {
                   ))}
                 </select>
                 <select value={genLang} onChange={(e) => setGenLang(e.target.value)}>
-                  <option value="en">English</option>
-                  <option value="hi">Hindi (हिन्दी)</option>
+                  <option value="en">English (Simple & Easy)</option>
+                  <option value="hi">Hindi (सरल और आसान हिन्दी)</option>
                 </select>
                 <button className="btn" onClick={() => handleGenerateStory(false)} disabled={loading}>
                   Generate Script Only
                 </button>
                 <button
                   className="btn btn-primary"
-                  onClick={() => handleGenerateStory(true)}
+                  onClick={handleGenerateFullShortNow}
                   disabled={loading}
                 >
-                  Generate Script + Full Video
+                  <Sparkles size={14} /> {loading ? 'Rendering...' : 'Generate Script + Full Video'}
                 </button>
               </div>
             </div>
@@ -563,13 +626,25 @@ export default function App() {
                     marginTop: 14,
                   }}
                 >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap' }}>
-                    <strong>
-                      #{st.episode_number} — {st.title}
-                    </strong>
-                    <span className="badge badge-blue">
-                      {st.category} • {st.language.toUpperCase()} • {st.llm_provider}
-                    </span>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+                    <div>
+                      <strong>
+                        #{st.episode_number} — {st.title} {st.title_hi ? `(${st.title_hi})` : ''}
+                      </strong>
+                      <div style={{ marginTop: 4 }}>
+                        <span className="badge badge-blue">
+                          {st.category} • {st.language === 'hi' ? 'Hindi (सरल हिन्दी)' : 'English'} • {st.llm_provider}
+                        </span>
+                      </div>
+                    </div>
+                    <button
+                      className="btn btn-primary"
+                      style={{ fontSize: '0.8rem', padding: '6px 12px' }}
+                      onClick={() => handleRenderStoryVideo(st.id)}
+                      disabled={loading}
+                    >
+                      <Film size={13} /> Render Video from this Story
+                    </button>
                   </div>
                   <p style={{ fontSize: '0.85rem', color: 'var(--warn)', margin: '6px 0' }}>
                     Hook: "{st.opening_hook}"
@@ -599,8 +674,41 @@ export default function App() {
 
         {tab === 'video' && (
           <div style={{ display: 'grid', gap: 20 }}>
+            <div className="card">
+              <h3><Film size={18} /> Manual Video Studio & Production</h3>
+              <p style={{ fontSize: '0.85rem', color: 'var(--muted)', marginBottom: 12 }}>
+                Pick a category and language, then click <strong>Generate & Render Short</strong> to create an animated Short immediately, or upload finished videos to your connected YouTube channel.
+              </p>
+              <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}>
+                <select value={genCat} onChange={(e) => setGenCat(e.target.value)}>
+                  {(storiesData.categories || []).map((c) => (
+                    <option key={c} value={c}>
+                      {c.replace(/_/g, ' ')}
+                    </option>
+                  ))}
+                </select>
+                <select value={genLang} onChange={(e) => setGenLang(e.target.value)}>
+                  <option value="en">English (Simple & Easy)</option>
+                  <option value="hi">Hindi (सरल और आसान हिन्दी)</option>
+                </select>
+                <button
+                  className="btn btn-primary"
+                  onClick={handleGenerateFullShortNow}
+                  disabled={loading}
+                >
+                  <Sparkles size={14} /> {loading ? 'Rendering Short...' : 'Generate & Render Short Now'}
+                </button>
+              </div>
+            </div>
+
             {videosData.videos.length === 0 ? (
-              <div className="card">No videos rendered yet.</div>
+              <div className="card" style={{ textAlign: 'center', padding: '36px 20px' }}>
+                <Film size={36} style={{ color: 'var(--muted)', marginBottom: 10 }} />
+                <h3>No videos rendered yet.</h3>
+                <p style={{ fontSize: '0.86rem', color: 'var(--muted)', marginTop: 6 }}>
+                  Click "Generate & Render Short Now" above to create your first animated animal Short!
+                </p>
+              </div>
             ) : (
               videosData.videos.map((v) => (
                 <div className="card" key={v.id}>
@@ -612,18 +720,39 @@ export default function App() {
                         {v.provider_used}
                       </div>
                     </div>
-                    <div style={{ display: 'flex', gap: 8 }}>
+                    <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
                       <span className={`badge ${v.qa_passed ? 'badge-green' : 'badge-red'}`}>
                         {v.qa_passed ? 'QA Passed' : 'QA Failed'}
                       </span>
-                      {!v.youtube_video_id && (
-                        <button
+                      {v.youtube_url ? (
+                        <a
+                          href={v.youtube_url}
+                          target="_blank"
+                          rel="noopener noreferrer"
                           className="btn btn-primary"
-                          onClick={() => handleApproveUpload(v.id, 'private')}
-                          disabled={loading}
+                          style={{ fontSize: '0.82rem' }}
                         >
-                          <Upload size={14} /> Approve & Upload (Private)
-                        </button>
+                          <Youtube size={14} /> View on YouTube
+                        </a>
+                      ) : (
+                        <div style={{ display: 'flex', gap: 6 }}>
+                          <button
+                            className="btn btn-primary"
+                            onClick={() => handleApproveUpload(v.id, 'private')}
+                            disabled={loading}
+                            title="Upload as private video on YouTube"
+                          >
+                            <Upload size={14} /> Upload (Private)
+                          </button>
+                          <button
+                            className="btn"
+                            onClick={() => handleApproveUpload(v.id, 'public')}
+                            disabled={loading}
+                            title="Upload as public video on YouTube"
+                          >
+                            <Upload size={14} /> Upload (Public)
+                          </button>
+                        </div>
                       )}
                     </div>
                   </div>

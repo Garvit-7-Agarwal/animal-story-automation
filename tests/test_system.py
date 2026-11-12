@@ -378,3 +378,49 @@ def test_youtube_client_secrets_resolution_and_missing_error(tmp_path):
             assert "Secret Files" in str(exc_info_exchange.value)
     finally:
         db.close()
+
+
+def test_simple_script_generation_and_manual_render_endpoints():
+    import json
+    db = SessionLocal()
+    try:
+        # 1. Test Simple Hindi script generation (pure Hindi, no raw English sentences in dialogue)
+        engine = StoryEngine(db)
+        hi_story = engine.generate_story(category="funny_animal", language="hi")
+        assert hi_story.language == "hi"
+        assert hi_story.title_hi
+        script = json.loads(hi_story.script_json)
+        # Check first scene dialogue is in Devanagari Hindi
+        scene1_dialogue = script["scenes"][0]["dialogue"][0]["text"]
+        assert any("\u0900" <= char <= "\u097f" for char in scene1_dialogue)
+        # Check dialogue does not have mixed English words like 'catapult' or 'sleep-baking'
+        assert "catapult" not in scene1_dialogue.lower()
+
+        # 2. Test Simple English script generation
+        en_story = engine.generate_story(category="funny_animal", language="en")
+        assert en_story.language == "en"
+        en_script = json.loads(en_story.script_json)
+        en_scene1_dialogue = en_script["scenes"][0]["dialogue"][0]["text"]
+        assert "wait" in en_scene1_dialogue.lower() or "look" in en_scene1_dialogue.lower()
+
+        # 3. Test API endpoint for manual full short generation
+        with TestClient(app) as client:
+            resp = client.post(
+                "/api/videos/generate-full",
+                json={"category": "funny_animal", "language": "en"},
+            )
+            assert resp.status_code == 200
+            data = resp.json()
+            assert data["status"] == "completed"
+            assert "video" in data
+            assert data["video"]["qa_passed"] is True
+            assert "ready for YouTube upload" in data["message"]
+
+            # 4. Test API endpoint for rendering a video from an existing story
+            render_resp = client.post(f"/api/stories/{hi_story.id}/render-video")
+            assert render_resp.status_code == 200
+            render_data = render_resp.json()
+            assert render_data["status"] == "completed"
+            assert render_data["video"]["story_id"] == hi_story.id
+    finally:
+        db.close()

@@ -177,11 +177,18 @@ class StoryEngine:
             f"- {c.name} (slug: {c.slug}, {c.species}): {c.personality}. Visual: {c.fur_description}, wearing {c.clothing}."
             for c in chars
         )
-        lang_instruction = (
-            "Write dialogue in natural conversational Hindi (Devanagari or Hinglish readable) with English scene directions."
-            if language == "hi"
-            else "Write dialogue in natural, punchy English."
-        )
+        if language == "hi":
+            lang_instruction = (
+                "STRICT LANGUAGE REQUIREMENT: Write ALL dialogue strictly in very SIMPLE, pure, and easy Hindi (सरल और आसान हिन्दी) in Devanagari script. "
+                "Use everyday spoken Hindi words that children and families easily understand. "
+                "DO NOT mix English sentences into the Hindi dialogue. Keep sentences short, sweet, and lively (5-10 words per line)."
+            )
+        else:
+            lang_instruction = (
+                "STRICT LANGUAGE REQUIREMENT: Write ALL dialogue strictly in very SIMPLE, easy, and child-friendly English. "
+                "Use basic Grade 1-2 vocabulary that is easy to understand worldwide. "
+                "Keep sentences short, punchy, and expressive (5-10 words per line)."
+            )
         return f"""Create an original 45-52 second vertical YouTube Shorts animated animal story.
 Category: {category}
 Tone: {tone}
@@ -273,32 +280,137 @@ Generate 6 scenes totaling 45-52 seconds: Hook, Intro, Conflict, Escalation, Twi
 
         plots = {
             "funny_animal": [
-                ("The Flying Banana Catapult", "उड़ता हुआ केला", "Momo builds a coconut-powered snack launcher that goes hilariously wrong", "chasing a bouncing giant mango across the treetops"),
-                ("Golu's Sneezing Symphony", "गोलू की छींक का धमाल", "Every time Golu smells wild pepper flowers, his sneeze launches everyone into mud puddles", "turning an accidental sneeze into a jungle dance"),
-                ("The Missing Honey Jar Mystery", "शहद के डिब्बे का रहस्य", "Bholu's prize honey vanishes and suspicious sticky footprints lead straight to a sleepwalking Piku", "discovering Piku was sleep-baking a surprise cake"),
+                (
+                    "The Flying Banana Surprise",
+                    "उड़ता हुआ केला",
+                    "the banana launcher made all the sweet fruits fly high into the air",
+                    "सारे मीठे फल हवा में उड़ने लगे हैं",
+                    "all our animal friends caught the bananas together like a fun game",
+                    "सभी दोस्तों ने मिलकर सारे फल मजे से पकड़ लिए",
+                ),
+                (
+                    "Golu's Big Jungle Sneeze",
+                    "गोलू की बड़ी छींक",
+                    "Golu smelled a wild pepper and his giant sneeze shook the big tree",
+                    "गोलू की तेज़ छींक से पेड़ के सारे पत्ते हिल गए",
+                    "his silly sneeze turned into a happy dance party for everyone",
+                    "उसकी छींक से सब मिलकर खुशी से नाचने लगे",
+                ),
+                (
+                    "The Missing Honey Jar",
+                    "मीठे शहद की खोज",
+                    "the big jar of sweet golden honey is completely missing from the table",
+                    "रसोई से शहद का मीठा मटका गायब हो गया है",
+                    "Piku was baking a delicious surprise cake for all his friends",
+                    "पीकू सभी दोस्तों के लिए मीठा केक बना रहा था",
+                ),
             ],
             "emotional_friendship": [
-                ("The Tiny Umbrella Promise", "छोटी सी छतरी का वादा", "When a sudden storm traps Chintu on the river rock, Momo and Golu brave the wind together", "sharing warmth under one giant banana leaf"),
-                ("Sheru's Secret Fear", "शेरू का छुपा हुआ डर", "The bravest lion cub admits he is scared of thunder, and his friends build a blanket fort", "realizing true courage means trusting your friends"),
-                ("A Star for Dottie", "डॉटी के लिए एक तारा", "Dottie misses her family during the lantern festival, so the squad lights up the whole meadow", "glowing fireflies forming a heart in the night sky"),
+                (
+                    "The Tiny Leaf Umbrella",
+                    "प्यारी सी छतरी",
+                    "a sudden cool rain shower started falling all over the grove",
+                    "जंगल में अचानक तेज़ बारिश शुरू हो गई है",
+                    "we shared one big green leaf and stayed warm together",
+                    "हमने एक बड़े पत्ते के नीचे मिलकर सबने पनाह ले ली",
+                ),
+                (
+                    "Sheru's Little Secret",
+                    "शेरू का छोटा सा राज़",
+                    "a loud boom of thunder surprised little Sheru during his play",
+                    "बादल की तेज़ गड़गड़ाहट से शेरू थोड़ा डर गया",
+                    "his best friends built a super cozy blanket fort to keep him smiling",
+                    "दोस्तों ने मिलकर उसके लिए एक प्यारा सा घर बना दिया",
+                ),
+                (
+                    "A Bright Star for Dottie",
+                    "डॉटी का चमकता तारा",
+                    "Dottie was feeling lonely while looking at the quiet night sky",
+                    "डॉटी रात के आसमान को देखकर उदास हो रही थी",
+                    "hundreds of friendly fireflies lit up the whole meadow like daylight",
+                    "सैकड़ों जुगनुओं ने मिलकर पूरे जंगल को चमका दिया",
+                ),
             ],
             "jungle_adventure": [
-                ("Secret of the Whispering Cave", "फुसफुसाती गुफा का राज़", "A glowing map leads Momo and Bruno behind the rainbow waterfall", "discovering an ancient crystal echo chamber"),
-                ("The Golden Coconut Race", "सुनहरे नारियल की दौड़", "Momo and Foxy race across swinging vines until a baby bird needs rescuing mid-race", "crossing the finish line together instead of solo"),
+                (
+                    "The Secret Whispering Cave",
+                    "फुसफुसाती गुफा का राज़",
+                    "a pretty glowing crystal was shining bright behind the green vines",
+                    "गुफा के अंदर एक चमकता हुआ सुंदर पत्थर दिखा",
+                    "the cozy cave echoed our happy songs and sweet laughter",
+                    "गुफा में हमारी प्यारी हंसी और खुशी गूंजने लगी",
+                ),
+                (
+                    "The Golden Coconut Race",
+                    "सुनहरे नारियल की दौड़",
+                    "a tiny little baby bird needed help getting back to its nest",
+                    "एक छोटे से प्यारे पक्षी को घोंसले में जाने के लिए मदद चाहिए",
+                    "we stopped the race and helped the baby bird fly happily together",
+                    "हमने दौड़ रोककर पहले उस प्यारे पक्षी की मदद की",
+                ),
             ],
             "mystery_suspense": [
-                ("Footprints in Midnight Meadow", "आधी रात के पैरों के निशान", "All the school bells vanish overnight and Mimi spots glowing blue dust", "catching a mischievous firefly-collecting squirrel"),
-                ("The Echoing Treehouse", "गूंजता हुआ ट्रीहाउस", "Strange knocking sounds rattle the cozy bakery right before midnight", "finding a shivering lost hedgehog needing shelter"),
+                (
+                    "Footprints in the Meadow",
+                    "हरी घास पर कदमों के निशान",
+                    "strange little glowing blue dust was sprinkled along the flower path",
+                    "रास्ते पर नीले रंग के चमकते हुए निशान मिले हैं",
+                    "a playful little squirrel was collecting shiny nuts for winter",
+                    "एक नटखट गिलहरी सर्दियों के लिए चमकते फल इकट्ठा कर रही थी",
+                ),
+                (
+                    "The Cozy Treehouse Knock",
+                    "पेड़ वाले घर की दस्तक",
+                    "a tiny gentle tap tap tapping sound came from the front door",
+                    "दरवाज़े पर धीरे-धीरे किसी के खटखटाने की आवाज़ आ रही है",
+                    "a sweet lost hedgehog was looking for a warm sip of water",
+                    "एक प्यारा सा नन्हा दोस्त पानी पीने के लिए आया था",
+                ),
             ],
             "animal_school": [
-                ("The Great Science Fair Boom", "साइंस मेले का धमाका", "Chintu's volcano project bubbles over with rainbow foam across the courtyard", "turning the messy foam into the best slide ever"),
-                ("Momo's Midnight Homework", "मोमो का आधी रात का होमवर्क", "Momo forgets his nature project and tries to disguise a pinecone as a rare cactus", "confessing honestly and winning the creativity prize"),
+                (
+                    "The Great Bubble Fair",
+                    "रंग-बिरंगे बुलबुलों का मेला",
+                    "the science fair project started making giant floating rainbow bubbles",
+                    "प्रोजेक्ट से ढेर सारे रंग-बिरंगे बुलबुले निकलने लगे हैं",
+                    "the bubbles made the softest and happiest bouncy slide ever",
+                    "सारे बुलबुलों से बच्चों का मज़ेदार झूला बन गया",
+                ),
+                (
+                    "Momo's Special Project",
+                    "मोमो का खास प्रोजेक्ट",
+                    "Momo forgot to bring his green leaf drawing to class today",
+                    "मोमो आज अपनी चित्रकारी की कॉपी लाना भूल गया था",
+                    "he told the honest truth with a smile and everyone clapped for him",
+                    "उसने सच-सच बता दिया और सबने उसकी ईमानदारी की तारीफ की",
+                ),
             ],
         }
         generic_pool = [
-            ("The Midnight Lantern Rescue", "आधी रात की लालटेन", "A sudden gust blows away the festival lanterns into Misty River", "teaming up with clever rope-bridges to save every light"),
-            ("The Unexpected Talent Show", "अनोखा टैलेंट शो", "Everyone thinks Piku only naps until he accidentally juggles five watermelons", "earning a standing ovation from the entire forest"),
-            ("The Rainbow Berry Quest", "इंद्रधनुषी बेरी की खोज", "To cure Bholu's hiccups, the friends climb Whispering Ridge before sunset", "discovering laughter was the real cure all along"),
+            (
+                "The River Lantern Rescue",
+                "नदी की प्यारी लालटेन",
+                "a gentle breeze carried the colorful paper lantern out towards the stream",
+                "हवा से उड़कर सुंदर लालटेन नदी की तरफ चली गई है",
+                "we held hands and safely caught the lantern before it touched the water",
+                "हम सबने हाथ पकड़कर लालटेन को सुरक्षित बचा लिया",
+            ),
+            (
+                "The Unexpected Talent Show",
+                "जंगल का अनोखा टैलेंट शो",
+                "everyone thought Piku only loved to nap under the shade tree",
+                "सब सोचते थे कि पीकू सिर्फ पेड़ की छांव में सोता रहता है",
+                "he showed everyone how to balance three juicy apples on his nose",
+                "उसने नाक पर तीन मीठे सेब रखकर सबको हैरान कर दिया",
+            ),
+            (
+                "The Rainbow Berry Quest",
+                "इंद्रधनुषी बेरी की खोज",
+                "Bholu had the funniest little hiccups that wouldn't stop jumping",
+                "भोलू की नटखट हिचकी रुकने का नाम ही नहीं ले रही थी",
+                "a silly funny joke made all of us burst into joyful giggles",
+                "एक मज़ेदार चुटकुले से सब हंस पड़े और हिचकी तुरंत रुक गई",
+            ),
         ]
 
         candidates = plots.get(category, generic_pool) + generic_pool
@@ -309,24 +421,24 @@ Generate 6 scenes totaling 45-52 seconds: Hook, Intro, Conflict, Escalation, Twi
                 chosen = cand
                 break
 
-        title, title_hi, conflict, twist = chosen
+        title, title_hi, conflict_en, conflict_hi, twist_en, twist_hi = chosen
         env_primary = random.choice(ENVIRONMENTS)
         env_climax = random.choice([e for e in ENVIRONMENTS if e != env_primary])
 
         if language == "hi":
-            hook_line = f"अरे रुको! {lead.name} ने अभी-अभी जंगल की सबसे बड़ी गड़बड़ कर दी!"
-            intro_line = f"{friend.name}, जल्दी देखो! {conflict}!"
-            conflict_line = f"ओह नहीं! अब हम क्या करेंगे? समय बहुत कम है!"
-            escalation_line = f"{wildcard.name}, मेरी तरफ़ देखो—मेरे पास एक ज़बरदस्त आईडिया है!"
-            climax_line = f"अरे वाह! यह तो {twist} जैसा कमाल हो गया!"
-            ending_line = f"सच्चे दोस्त साथ हों तो हर मुश्किल आसान है! अगला पार्ट देखना मत भूलना!"
+            hook_line = f"अरे रुको! देखो {lead.name} को जंगल में क्या अनोखी चीज़ मिली!"
+            intro_line = f"{friend.name}, जल्दी आओ! देखो, {conflict_hi}!"
+            conflict_line = "अरे नहीं! अब हम क्या करेंगे? हमें कुछ सोचना होगा!"
+            escalation_line = f"{wildcard.name}, ज़रा देखो! मेरे पास एक बहुत बढ़िया आईडिया है!"
+            climax_line = f"अरे वाह! मज़ा आ गया! {twist_hi}!"
+            ending_line = "सच्चे दोस्त हमेशा साथ निभाते हैं! और मज़ेदार कहानियों के लिए सब्सक्राइब करें!"
         else:
-            hook_line = f"Wait—don't blink! {lead.name} just triggered the biggest surprise in Sunbeam Grove!"
-            intro_line = f"{friend.name}, come quick! {conflict}!"
-            conflict_line = f"Uh oh! If we don't fix this before sunset, the whole grove will know!"
-            escalation_line = f"Hold on, {wildcard.name}! Look at that clue—I have a wild idea!"
-            climax_line = f"Whoa! No way—it actually worked! Talk about {twist}!"
-            ending_line = f"With friends like us, no problem stands a chance! Follow for tomorrow's tale!"
+            hook_line = f"Wait! Look what {lead.name} just found in the jungle!"
+            intro_line = f"{friend.name}, come quick! Look, {conflict_en}!"
+            conflict_line = "Oh no! What do we do now? We need a quick plan!"
+            escalation_line = f"Look, {wildcard.name}! I have a super fun idea!"
+            climax_line = f"Yay! It worked! {twist_en}!"
+            ending_line = "Best friends always help each other! Subscribe for more fun animal stories!"
 
         scenes = [
             {
@@ -378,7 +490,7 @@ Generate 6 scenes totaling 45-52 seconds: Hook, Intro, Conflict, Escalation, Twi
                 "characters": [lead.slug, friend.slug, wildcard.slug],
                 "environment": env_climax,
                 "camera_direction": "comedy_shake_punch",
-                "actions": f"Big dramatic leap and {twist}",
+                "actions": f"Big dramatic leap and {twist_en}",
                 "dialogue": [{"speaker": wildcard.slug, "text": climax_line, "emotion": "amazed"}],
                 "facial_expressions": {lead.slug: "laughing", friend.slug: "amazed", wildcard.slug: "happy"},
                 "audio_requirements": "triumphant_chime + pop",

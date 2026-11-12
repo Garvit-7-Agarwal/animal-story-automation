@@ -26,6 +26,7 @@ from backend.quality_checker import QualityChecker
 from backend.recommendation_engine import RecommendationEngine
 from backend.scheduler import scheduler_service
 from backend.story_engine import STORY_CATEGORIES, StoryEngine
+from backend.thumbnail_generator import ThumbnailGenerator
 from backend.video_editor import VideoEditor
 from backend.video_generator import VideoGenerator
 from backend.youtube_uploader import YouTubeUploader
@@ -179,16 +180,70 @@ def list_stories(db: Session = Depends(get_db)) -> Dict[str, Any]:
 
 @router.post("/stories/generate", dependencies=[Depends(require_auth)])
 def generate_story(req: GenerateStoryRequest, db: Session = Depends(get_db)) -> Dict[str, Any]:
-    if req.run_full_pipeline:
-        job_uid = scheduler_service.trigger_now(language=req.language, category=req.category)
-        return {"status": "started", "job_uid": job_uid}
+    try:
+        if req.run_full_pipeline:
+            job_uid = scheduler_service.trigger_now(language=req.language, category=req.category)
+            return {"status": "started", "job_uid": job_uid, "message": "Video production pipeline started in background."}
 
-    story = StoryEngine(db).generate_story(
-        category=req.category,
-        character_slugs=req.character_slugs,
-        language=req.language,
-    )
-    return {"status": "scripted", "story": _serialize_story(story, include_scenes=True)}
+        story = StoryEngine(db).generate_story(
+            category=req.category,
+            character_slugs=req.character_slugs,
+            language=req.language,
+        )
+        return {"status": "scripted", "story": _serialize_story(story, include_scenes=True)}
+    except Exception as exc:
+        logging.getLogger(__name__).exception("Failed to generate story: %s", exc)
+        raise HTTPException(status_code=500, detail=f"Story generation failed: {str(exc)}")
+
+
+@router.post("/stories/{story_id}/render-video", dependencies=[Depends(require_auth)])
+def render_story_video(story_id: int, db: Session = Depends(get_db)) -> Dict[str, Any]:
+    story = db.query(Story).filter(Story.id == story_id).first()
+    if not story:
+        raise HTTPException(status_code=404, detail="Story not found")
+    try:
+        provider = VideoGenerator(db).render_story_scenes(story)
+        video = VideoEditor(db).assemble_video(story)
+        video.provider_used = provider
+        ThumbnailGenerator(db).generate_thumbnail_and_seo(story, video)
+        qa = QualityChecker(db).check_video(video)
+        db.commit()
+        return {
+            "status": "completed",
+            "message": f"Video for '{story.title}' rendered successfully!",
+            "video": _serialize_video(video, include_scenes=True),
+            "qa": qa,
+        }
+    except Exception as exc:
+        logging.getLogger(__name__).exception("Failed rendering video for story %d: %s", story_id, exc)
+        raise HTTPException(status_code=500, detail=f"Rendering failed: {str(exc)}")
+
+
+@router.post("/videos/generate-full", dependencies=[Depends(require_auth)])
+def generate_full_short(req: GenerateStoryRequest, db: Session = Depends(get_db)) -> Dict[str, Any]:
+    """Generates an original script and immediately renders the complete video for manual studio creation."""
+    try:
+        story = StoryEngine(db).generate_story(
+            category=req.category,
+            character_slugs=req.character_slugs,
+            language=req.language or "en",
+        )
+        provider = VideoGenerator(db).render_story_scenes(story)
+        video = VideoEditor(db).assemble_video(story)
+        video.provider_used = provider
+        ThumbnailGenerator(db).generate_thumbnail_and_seo(story, video)
+        qa = QualityChecker(db).check_video(video)
+        db.commit()
+        return {
+            "status": "completed",
+            "message": f"Short '{video.title}' generated and ready for YouTube upload!",
+            "story": _serialize_story(story, include_scenes=True),
+            "video": _serialize_video(video, include_scenes=True),
+            "qa": qa,
+        }
+    except Exception as exc:
+        logging.getLogger(__name__).exception("Failed manual full short generation: %s", exc)
+        raise HTTPException(status_code=500, detail=f"Full Short generation failed: {str(exc)}")
 
 
 @router.get("/videos", dependencies=[Depends(require_auth)])
