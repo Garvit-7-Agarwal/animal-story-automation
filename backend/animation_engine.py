@@ -74,7 +74,8 @@ class AnimationEngine:
             "-i", "-",
             "-an",
             "-c:v", "libx264",
-            "-preset", "fast",
+            "-preset", "ultrafast",
+            "-threads", "2",
             "-pix_fmt", "yuv420p",
             str(out_mp4_path),
         ]

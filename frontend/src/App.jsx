@@ -226,6 +226,55 @@ export default function App() {
     notify('Signed out successfully.');
   };
 
+  const pollJobUntilDone = (jobUid, taskName = 'Video Production') => {
+    return new Promise((resolve) => {
+      let attempts = 0;
+      const maxAttempts = 120;
+      const stepLabels = {
+        generating_script: 'Writing script & dialogue...',
+        rendering_scenes: 'Synthesizing voiceovers & scene animation clips...',
+        assembling_video: 'Assembling MP4 video & burning subtitles...',
+        thumbnail_and_seo: 'Generating thumbnail & SEO metadata...',
+        done: 'Finished!',
+      };
+
+      const timer = setInterval(async () => {
+        attempts += 1;
+        try {
+          const job = await api(`/api/jobs/${jobUid}/status`);
+          if (job.status === 'completed') {
+            clearInterval(timer);
+            notify(`🎉 ${taskName} complete! Video ready in Video Studio.`);
+            setTab('video');
+            await loadAll();
+            setLoading(false);
+            resolve(job);
+            return;
+          }
+          if (job.status === 'failed') {
+            clearInterval(timer);
+            notify(`❌ ${taskName} failed: ${job.error_message || 'Rendering error'}`);
+            setLoading(false);
+            resolve(null);
+            return;
+          }
+          const stepMsg = stepLabels[job.current_step] || `Step: ${job.current_step}...`;
+          notify(`⏳ ${taskName} in progress: ${stepMsg}`);
+        } catch (e) {
+          // Keep polling
+        }
+
+        if (attempts >= maxAttempts) {
+          clearInterval(timer);
+          notify(`⚠️ ${taskName} still processing in background. Refreshing studio...`);
+          setLoading(false);
+          await loadAll();
+          resolve(null);
+        }
+      }, 2500);
+    });
+  };
+
   const handleGenerateStory = async (fullPipeline = false) => {
     setLoading(true);
     try {
@@ -252,7 +301,7 @@ export default function App() {
 
   const handleGenerateFullShortNow = async () => {
     setLoading(true);
-    notify(`Generating full Short (${genLang === 'hi' ? 'Hindi / हिन्दी' : 'English'})... Scripting & rendering video...`);
+    notify(`Starting full Short generation (${genLang === 'hi' ? 'Hindi / हिन्दी' : 'English'})...`);
     try {
       const res = await api('/api/videos/generate-full', {
         method: 'POST',
@@ -261,27 +310,33 @@ export default function App() {
           language: genLang,
         }),
       });
-      notify(res.message || `Short "${res.video?.title}" generated successfully!`);
-      setTab('video');
-      await loadAll();
+      if (res.job_uid) {
+        pollJobUntilDone(res.job_uid, 'Short Production');
+      } else {
+        notify(res.message || 'Started!');
+        await loadAll();
+        setLoading(false);
+      }
     } catch (err) {
       notify(`Failed: ${err.message}`);
-    } finally {
       setLoading(false);
     }
   };
 
   const handleRenderStoryVideo = async (storyId) => {
     setLoading(true);
-    notify('Rendering video from story (generating frames, voiceovers, mixing soundtrack)...');
+    notify('Starting story video rendering...');
     try {
       const res = await api(`/api/stories/${storyId}/render-video`, { method: 'POST' });
-      notify(res.message || 'Video rendered successfully!');
-      setTab('video');
-      await loadAll();
+      if (res.job_uid) {
+        pollJobUntilDone(res.job_uid, 'Story Video Render');
+      } else {
+        notify(res.message || 'Rendering started!');
+        await loadAll();
+        setLoading(false);
+      }
     } catch (err) {
       notify(`Video render failed: ${err.message}`);
-    } finally {
       setLoading(false);
     }
   };

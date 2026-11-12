@@ -403,7 +403,7 @@ def test_simple_script_generation_and_manual_render_endpoints():
         en_scene1_dialogue = en_script["scenes"][0]["dialogue"][0]["text"]
         assert "wait" in en_scene1_dialogue.lower() or "look" in en_scene1_dialogue.lower()
 
-        # 3. Test API endpoint for manual full short generation
+        # 3. Test API endpoint for async studio full short generation
         with TestClient(app) as client:
             resp = client.post(
                 "/api/videos/generate-full",
@@ -411,16 +411,23 @@ def test_simple_script_generation_and_manual_render_endpoints():
             )
             assert resp.status_code == 200
             data = resp.json()
-            assert data["status"] == "completed"
-            assert "video" in data
-            assert data["video"]["qa_passed"] is True
-            assert "ready for YouTube upload" in data["message"]
+            assert data["status"] == "processing"
+            assert "job_uid" in data
+
+            # Verify job status endpoint
+            job_status = client.get(f"/api/jobs/{data['job_uid']}/status")
+            assert job_status.status_code == 200
+            assert job_status.json()["job_uid"] == data["job_uid"]
 
             # 4. Test API endpoint for rendering a video from an existing story
             render_resp = client.post(f"/api/stories/{hi_story.id}/render-video")
             assert render_resp.status_code == 200
             render_data = render_resp.json()
-            assert render_data["status"] == "completed"
-            assert render_data["video"]["story_id"] == hi_story.id
+            assert render_data["status"] == "processing"
+            assert "job_uid" in render_data
+
+            render_job_status = client.get(f"/api/jobs/{render_data['job_uid']}/status")
+            assert render_job_status.status_code == 200
+            assert render_job_status.json()["story_id"] == hi_story.id
     finally:
         db.close()

@@ -6,6 +6,8 @@ import datetime as dt
 import html
 import json
 import logging
+import threading
+import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -21,7 +23,7 @@ from backend.audience_analyzer import AudienceAnalyzer
 from backend.character_manager import CharacterManager
 from backend.config import settings
 from backend.cost_manager import CostManager
-from backend.database import PipelineJob, Scene, Story, Video, get_db
+from backend.database import PipelineJob, Scene, Story, Video, db_session, get_db
 from backend.quality_checker import QualityChecker
 from backend.recommendation_engine import RecommendationEngine
 from backend.scheduler import scheduler_service
@@ -196,54 +198,181 @@ def generate_story(req: GenerateStoryRequest, db: Session = Depends(get_db)) -> 
         raise HTTPException(status_code=500, detail=f"Story generation failed: {str(exc)}")
 
 
+def _run_full_short_job(job_id: int, category: Optional[str], language: Optional[str]) -> None:
+    def _update_step(step: str, story_id: Optional[int] = None, video_id: Optional[int] = None) -> None:
+        with db_session() as db:
+            j = db.query(PipelineJob).filter(PipelineJob.id == job_id).first()
+            if j:
+                j.current_step = step
+                if story_id:
+                    j.story_id = story_id
+                if video_id:
+                    j.video_id = video_id
+                db.commit()
+
+    try:
+        _update_step("generating_script")
+        with db_session() as db:
+            story = StoryEngine(db).generate_story(category=category, language=language or "en")
+            story_id = story.id
+
+        _update_step("rendering_scenes", story_id=story_id)
+        with db_session() as db:
+            st = db.query(Story).filter(Story.id == story_id).first()
+            provider = VideoGenerator(db).render_story_scenes(st)
+
+        _update_step("assembling_video", story_id=story_id)
+        with db_session() as db:
+            st = db.query(Story).filter(Story.id == story_id).first()
+            video = VideoEditor(db).assemble_video(st)
+            video.provider_used = provider
+            video_id = video.id
+
+        _update_step("thumbnail_and_seo", story_id=story_id, video_id=video_id)
+        with db_session() as db:
+            st = db.query(Story).filter(Story.id == story_id).first()
+            vid = db.query(Video).filter(Video.id == video_id).first()
+            ThumbnailGenerator(db).generate_thumbnail_and_seo(st, vid)
+            QualityChecker(db).check_video(vid)
+
+        with db_session() as db:
+            j = db.query(PipelineJob).filter(PipelineJob.id == job_id).first()
+            if j:
+                j.status = "completed"
+                j.current_step = "done"
+                j.completed_at = dt.datetime.now(dt.timezone.utc)
+                db.commit()
+    except Exception as exc:
+        logging.getLogger(__name__).exception("Full short background job %d failed: %s", job_id, exc)
+        with db_session() as db:
+            j = db.query(PipelineJob).filter(PipelineJob.id == job_id).first()
+            if j:
+                j.status = "failed"
+                j.error_message = str(exc)
+                j.completed_at = dt.datetime.now(dt.timezone.utc)
+                db.commit()
+
+
+def _run_story_render_job(job_id: int, story_id: int) -> None:
+    def _update_step(step: str, video_id: Optional[int] = None) -> None:
+        with db_session() as db:
+            j = db.query(PipelineJob).filter(PipelineJob.id == job_id).first()
+            if j:
+                j.current_step = step
+                if video_id:
+                    j.video_id = video_id
+                db.commit()
+
+    try:
+        _update_step("rendering_scenes")
+        with db_session() as db:
+            st = db.query(Story).filter(Story.id == story_id).first()
+            provider = VideoGenerator(db).render_story_scenes(st)
+
+        _update_step("assembling_video")
+        with db_session() as db:
+            st = db.query(Story).filter(Story.id == story_id).first()
+            video = VideoEditor(db).assemble_video(st)
+            video.provider_used = provider
+            video_id = video.id
+
+        _update_step("thumbnail_and_seo", video_id=video_id)
+        with db_session() as db:
+            st = db.query(Story).filter(Story.id == story_id).first()
+            vid = db.query(Video).filter(Video.id == video_id).first()
+            ThumbnailGenerator(db).generate_thumbnail_and_seo(st, vid)
+            QualityChecker(db).check_video(vid)
+
+        with db_session() as db:
+            j = db.query(PipelineJob).filter(PipelineJob.id == job_id).first()
+            if j:
+                j.status = "completed"
+                j.current_step = "done"
+                j.completed_at = dt.datetime.now(dt.timezone.utc)
+                db.commit()
+    except Exception as exc:
+        logging.getLogger(__name__).exception("Story render background job %d failed: %s", job_id, exc)
+        with db_session() as db:
+            j = db.query(PipelineJob).filter(PipelineJob.id == job_id).first()
+            if j:
+                j.status = "failed"
+                j.error_message = str(exc)
+                j.completed_at = dt.datetime.now(dt.timezone.utc)
+                db.commit()
+
+
 @router.post("/stories/{story_id}/render-video", dependencies=[Depends(require_auth)])
 def render_story_video(story_id: int, db: Session = Depends(get_db)) -> Dict[str, Any]:
     story = db.query(Story).filter(Story.id == story_id).first()
     if not story:
         raise HTTPException(status_code=404, detail="Story not found")
-    try:
-        provider = VideoGenerator(db).render_story_scenes(story)
-        video = VideoEditor(db).assemble_video(story)
-        video.provider_used = provider
-        ThumbnailGenerator(db).generate_thumbnail_and_seo(story, video)
-        qa = QualityChecker(db).check_video(video)
-        db.commit()
-        return {
-            "status": "completed",
-            "message": f"Video for '{story.title}' rendered successfully!",
-            "video": _serialize_video(video, include_scenes=True),
-            "qa": qa,
-        }
-    except Exception as exc:
-        logging.getLogger(__name__).exception("Failed rendering video for story %d: %s", story_id, exc)
-        raise HTTPException(status_code=500, detail=f"Rendering failed: {str(exc)}")
+
+    job_uid = f"render_{uuid.uuid4().hex[:10]}"
+    job = PipelineJob(
+        job_uid=job_uid,
+        job_type="story_render",
+        status="running",
+        current_step="rendering_scenes",
+        story_id=story.id,
+    )
+    db.add(job)
+    db.commit()
+    db.refresh(job)
+
+    thread = threading.Thread(
+        target=_run_story_render_job,
+        kwargs={"job_id": job.id, "story_id": story.id},
+        daemon=True,
+    )
+    thread.start()
+
+    return {
+        "status": "processing",
+        "job_uid": job_uid,
+        "story_id": story.id,
+        "message": f"Rendering video for '{story.title}' started in background.",
+    }
 
 
 @router.post("/videos/generate-full", dependencies=[Depends(require_auth)])
 def generate_full_short(req: GenerateStoryRequest, db: Session = Depends(get_db)) -> Dict[str, Any]:
-    """Generates an original script and immediately renders the complete video for manual studio creation."""
-    try:
-        story = StoryEngine(db).generate_story(
-            category=req.category,
-            character_slugs=req.character_slugs,
-            language=req.language or "en",
-        )
-        provider = VideoGenerator(db).render_story_scenes(story)
-        video = VideoEditor(db).assemble_video(story)
-        video.provider_used = provider
-        ThumbnailGenerator(db).generate_thumbnail_and_seo(story, video)
-        qa = QualityChecker(db).check_video(video)
-        db.commit()
-        return {
-            "status": "completed",
-            "message": f"Short '{video.title}' generated and ready for YouTube upload!",
-            "story": _serialize_story(story, include_scenes=True),
-            "video": _serialize_video(video, include_scenes=True),
-            "qa": qa,
-        }
-    except Exception as exc:
-        logging.getLogger(__name__).exception("Failed manual full short generation: %s", exc)
-        raise HTTPException(status_code=500, detail=f"Full Short generation failed: {str(exc)}")
+    """Asynchronously generates an original script and renders the complete video in background."""
+    job_uid = f"studio_{uuid.uuid4().hex[:10]}"
+    job = PipelineJob(
+        job_uid=job_uid,
+        job_type="studio_video_generation",
+        status="running",
+        current_step="generating_script",
+    )
+    db.add(job)
+    db.commit()
+    db.refresh(job)
+
+    thread = threading.Thread(
+        target=_run_full_short_job,
+        kwargs={"job_id": job.id, "category": req.category, "language": req.language or "en"},
+        daemon=True,
+    )
+    thread.start()
+
+    return {
+        "status": "processing",
+        "job_uid": job_uid,
+        "message": "Studio video production started in background.",
+    }
+
+
+@router.get("/jobs/{job_uid}/status", dependencies=[Depends(require_auth)])
+def get_job_status(job_uid: str, db: Session = Depends(get_db)) -> Dict[str, Any]:
+    job = db.query(PipelineJob).filter(PipelineJob.job_uid == job_uid).first()
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    data = _serialize_job(job)
+    if job.video_id:
+        video = db.query(Video).filter(Video.id == job.video_id).first()
+        if video:
+            data["video"] = _serialize_video(video, include_scenes=True)
+    return data
 
 
 @router.get("/videos", dependencies=[Depends(require_auth)])
