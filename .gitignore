@@ -9,6 +9,5 @@ database/*.json
 generated/
 logs/
 frontend/node_modules/
-frontend/dist/
 .DS_Store
 

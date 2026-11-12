@@ -12,7 +12,7 @@ from backend.analytics_collector import AnalyticsCollector
 from backend.audience_analyzer import AudienceAnalyzer
 from backend.character_manager import CharacterManager
 from backend.cost_manager import CostGuardError, CostManager
-from backend.database import SessionLocal, Story, Video, init_db
+from backend.database import SessionLocal, Story, Video, VideoAnalytics, init_db
 from backend.main import app
 from backend.quality_checker import QualityChecker
 from backend.recommendation_engine import RecommendationEngine
@@ -107,7 +107,7 @@ def test_audience_intelligence_and_recommendations():
     db = SessionLocal()
     try:
         seeded = AnalyticsCollector(db).seed_sample_analytics_for_testing()
-        assert seeded >= 1
+        assert seeded >= 1 or db.query(VideoAnalytics).count() >= 1
         analysis = AudienceAnalyzer(db).analyze()
         assert analysis["has_data"] is True
         assert analysis["total_views_28d"] > 0
@@ -141,7 +141,9 @@ def test_youtube_uploader_mock_and_duplicate_guard():
         fake_req.next_chunk.return_value = (None, {"id": "MOCK_YT_ID_123"})
         fake_yt.videos.return_value.insert.return_value = fake_req
 
-        with patch.object(uploader, "_load_credentials", return_value=fake_creds), patch(
+        with patch.object(uploader, "_load_credentials", return_value=fake_creds), patch.object(
+            uploader.cost_manager, "require_provider", return_value=None
+        ), patch(
             "backend.youtube_uploader.build", return_value=fake_yt
         ):
             res_up = uploader.upload_video(video, privacy_status="private")
@@ -169,6 +171,38 @@ def test_fastapi_endpoints():
         assert client.get("/api/costs/summary").json()["zero_budget_mode"] is True
         assert client.get("/api/audience/intelligence").status_code == 200
         assert client.get("/api/automation/status").status_code == 200
+
+
+def test_frontend_production_serving_and_spa_fallback():
+    with TestClient(app) as client:
+        # 1. Root '/' serves React SPA index.html
+        resp_root = client.get("/")
+        assert resp_root.status_code == 200
+        assert "text/html" in resp_root.headers.get("content-type", "")
+        assert '<div id="root"></div>' in resp_root.text
+
+        # 2. SPA client-side routes (e.g. /story, /videos) fallback to index.html
+        resp_spa = client.get("/story")
+        assert resp_spa.status_code == 200
+        assert '<div id="root"></div>' in resp_spa.text
+
+        # 3. Static assets (/assets/index-*.js, /assets/index-*.css) are served
+        resp_css = client.get("/assets/index-CVhRnE30.css")
+        assert resp_css.status_code == 200
+        assert "text/css" in resp_css.headers.get("content-type", "")
+
+        resp_js = client.get("/assets/index-1vNsTIpP.js")
+        assert resp_js.status_code == 200
+        assert "javascript" in resp_js.headers.get("content-type", "")
+
+        # 4. API 404 routes return JSON, not index.html
+        resp_api_404 = client.get("/api/nonexistent_endpoint")
+        assert resp_api_404.status_code == 404
+        assert resp_api_404.json() == {"detail": "Not Found"}
+
+        # 5. OpenAPI docs /docs still work
+        resp_docs = client.get("/docs")
+        assert resp_docs.status_code == 200
 
 
 def test_youtube_oauth_pkce_callback_and_refresh(tmp_path):

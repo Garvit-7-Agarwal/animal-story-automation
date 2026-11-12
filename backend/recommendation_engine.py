@@ -118,6 +118,9 @@ class RecommendationEngine:
             extra = [s for s in others if s not in pair_slugs]
             chosen_pair = pair_slugs + (random.sample(extra, k=1) if extra else [])
 
+        if "momo" not in chosen_pair:
+            chosen_pair = ["momo"] + [s for s in chosen_pair if s != "momo"]
+
         return {
             "category": best_cat,
             "character_slugs": chosen_pair[:3],
