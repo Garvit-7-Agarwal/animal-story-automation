@@ -50,9 +50,9 @@ class Settings(BaseSettings):
     # Video Specifications (9:16 YouTube Shorts)
     VIDEO_WIDTH: int = Field(default=1080)
     VIDEO_HEIGHT: int = Field(default=1920)
-    VIDEO_FPS: int = Field(default=24)
-    VIDEO_MIN_DURATION: float = Field(default=40.0)
-    VIDEO_MAX_DURATION: float = Field(default=60.0)
+    VIDEO_FPS: int = Field(default=15)
+    VIDEO_MIN_DURATION: float = Field(default=20.0)
+    VIDEO_MAX_DURATION: float = Field(default=40.0)
 
     # Free Local AI Providers
     OLLAMA_BASE_URL: str = Field(default="http://localhost:11434")

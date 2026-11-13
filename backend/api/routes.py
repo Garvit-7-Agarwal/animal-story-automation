@@ -219,7 +219,10 @@ def _run_full_short_job(job_id: int, category: Optional[str], language: Optional
         _update_step("rendering_scenes", story_id=story_id)
         with db_session() as db:
             st = db.query(Story).filter(Story.id == story_id).first()
-            provider = VideoGenerator(db).render_story_scenes(st)
+            provider = VideoGenerator(db).render_story_scenes(
+                st,
+                progress_callback=lambda step: _update_step(step, story_id=story_id),
+            )
 
         _update_step("assembling_video", story_id=story_id)
         with db_session() as db:
@@ -267,7 +270,10 @@ def _run_story_render_job(job_id: int, story_id: int) -> None:
         _update_step("rendering_scenes")
         with db_session() as db:
             st = db.query(Story).filter(Story.id == story_id).first()
-            provider = VideoGenerator(db).render_story_scenes(st)
+            provider = VideoGenerator(db).render_story_scenes(
+                st,
+                progress_callback=lambda step: _update_step(step),
+            )
 
         _update_step("assembling_video")
         with db_session() as db:

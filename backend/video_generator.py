@@ -45,7 +45,11 @@ class VideoGenerator:
         # 3. Guaranteed local 2.5D Procedural Canvas Animation Engine
         return "procedural_2d_canvas"
 
-    def render_story_scenes(self, story: Story) -> str:
+    def render_story_scenes(
+        self,
+        story: Story,
+        progress_callback: Any = None,
+    ) -> str:
         """Generate voiceovers and animated clips for every scene in a story."""
         provider = self.select_video_provider()
         char_map = {
@@ -62,7 +66,10 @@ class VideoGenerator:
         story.status = "rendering"
         self.db.commit()
 
-        for scene in scenes:
+        total = len(scenes)
+        for idx, scene in enumerate(scenes, start=1):
+            if progress_callback:
+                progress_callback(f"rendering_scene_{idx}_of_{total}")
             self.render_single_scene(story, scene, char_map, provider)
 
         story.status = "rendered"

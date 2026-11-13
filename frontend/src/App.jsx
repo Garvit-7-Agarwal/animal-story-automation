@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useRef } from 'react';
 import {
   Activity,
   BarChart3,
@@ -106,6 +106,8 @@ export default function App() {
   const [tab, setTab] = useState('overview');
   const [toast, setToast] = useState('');
   const [loading, setLoading] = useState(false);
+  const [activeJob, setActiveJob] = useState(null);
+  const toastTimerRef = useRef(null);
 
   // Authentication State
   const [isAuthenticated, setIsAuthenticated] = useState(false);
@@ -131,8 +133,9 @@ export default function App() {
   const [uploadMode, setUploadMode] = useState('manual_approval');
 
   const notify = (msg) => {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     setToast(msg);
-    setTimeout(() => setToast(''), 5000);
+    toastTimerRef.current = setTimeout(() => setToast(''), 5000);
   };
 
   const handleAuthFailure = () => {
@@ -226,17 +229,28 @@ export default function App() {
     notify('Signed out successfully.');
   };
 
+  const formatJobStep = (step) => {
+    if (!step) return 'Processing workflow...';
+    if (step === 'generating_script') return 'Step 1/5: Writing script & dialogue...';
+    if (step.startsWith('rendering_scene_')) {
+      const match = step.match(/rendering_scene_(\d+)_of_(\d+)/);
+      if (match) {
+        return `Step 2/5: Rendering scene animation ${match[1]} of ${match[2]} (visual motion + voiceover)...`;
+      }
+      return 'Step 2/5: Rendering scene animation clips...';
+    }
+    if (step === 'rendering_scenes') return 'Step 2/5: Synthesizing voiceovers & scene animation clips...';
+    if (step === 'assembling_video') return 'Step 3/5: Concatenating MP4 video clips & audio track...';
+    if (step === 'thumbnail_and_seo') return 'Step 4/5: Generating thumbnail & YouTube SEO tags...';
+    if (step === 'done') return 'Step 5/5: Short production complete!';
+    return `Processing: ${step}...`;
+  };
+
   const pollJobUntilDone = (jobUid, taskName = 'Video Production') => {
     return new Promise((resolve) => {
       let attempts = 0;
-      const maxAttempts = 120;
-      const stepLabels = {
-        generating_script: 'Writing script & dialogue...',
-        rendering_scenes: 'Synthesizing voiceovers & scene animation clips...',
-        assembling_video: 'Assembling MP4 video & burning subtitles...',
-        thumbnail_and_seo: 'Generating thumbnail & SEO metadata...',
-        done: 'Finished!',
-      };
+      const maxAttempts = 240; // 10 minutes max polling
+      setActiveJob({ taskName, label: 'Initializing background studio render pipeline...' });
 
       const timer = setInterval(async () => {
         attempts += 1;
@@ -244,6 +258,7 @@ export default function App() {
           const job = await api(`/api/jobs/${jobUid}/status`);
           if (job.status === 'completed') {
             clearInterval(timer);
+            setActiveJob(null);
             notify(`🎉 ${taskName} complete! Video ready in Video Studio.`);
             setTab('video');
             await loadAll();
@@ -253,20 +268,22 @@ export default function App() {
           }
           if (job.status === 'failed') {
             clearInterval(timer);
+            setActiveJob(null);
             notify(`❌ ${taskName} failed: ${job.error_message || 'Rendering error'}`);
             setLoading(false);
             resolve(null);
             return;
           }
-          const stepMsg = stepLabels[job.current_step] || `Step: ${job.current_step}...`;
-          notify(`⏳ ${taskName} in progress: ${stepMsg}`);
+          const stepMsg = formatJobStep(job.current_step);
+          setActiveJob({ taskName, label: stepMsg, step: job.current_step });
         } catch (e) {
           // Keep polling
         }
 
         if (attempts >= maxAttempts) {
           clearInterval(timer);
-          notify(`⚠️ ${taskName} still processing in background. Refreshing studio...`);
+          setActiveJob(null);
+          notify(`⚠️ ${taskName} is taking longer in the background. Refreshing studio...`);
           setLoading(false);
           await loadAll();
           resolve(null);
@@ -277,6 +294,9 @@ export default function App() {
 
   const handleGenerateStory = async (fullPipeline = false) => {
     setLoading(true);
+    if (fullPipeline) {
+      setActiveJob({ taskName: 'Short Production', label: 'Starting production pipeline...' });
+    }
     try {
       const res = await api('/api/stories/generate', {
         method: 'POST',
@@ -286,22 +306,26 @@ export default function App() {
           run_full_pipeline: fullPipeline,
         }),
       });
-      notify(
-        fullPipeline
-          ? `Full production pipeline started (${res.job_uid}). Refreshing in a moment...`
-          : `Generated script: "${res.story?.title}"`
-      );
-      await loadAll();
+      if (fullPipeline && res.job_uid) {
+        pollJobUntilDone(res.job_uid, 'Short Production');
+      } else {
+        notify(`Generated script: "${res.story?.title}"`);
+        await loadAll();
+        setLoading(false);
+      }
     } catch (err) {
+      setActiveJob(null);
       notify(`Failed: ${err.message}`);
-    } finally {
       setLoading(false);
     }
   };
 
   const handleGenerateFullShortNow = async () => {
     setLoading(true);
-    notify(`Starting full Short generation (${genLang === 'hi' ? 'Hindi / हिन्दी' : 'English'})...`);
+    setActiveJob({
+      taskName: 'Short Production',
+      label: `Starting full Short generation (${genLang === 'hi' ? 'Hindi / सरल हिन्दी' : 'English'})...`,
+    });
     try {
       const res = await api('/api/videos/generate-full', {
         method: 'POST',
@@ -313,11 +337,13 @@ export default function App() {
       if (res.job_uid) {
         pollJobUntilDone(res.job_uid, 'Short Production');
       } else {
+        setActiveJob(null);
         notify(res.message || 'Started!');
         await loadAll();
         setLoading(false);
       }
     } catch (err) {
+      setActiveJob(null);
       notify(`Failed: ${err.message}`);
       setLoading(false);
     }
@@ -325,17 +351,22 @@ export default function App() {
 
   const handleRenderStoryVideo = async (storyId) => {
     setLoading(true);
-    notify('Starting story video rendering...');
+    setActiveJob({
+      taskName: 'Story Video Render',
+      label: 'Starting story video rendering...',
+    });
     try {
       const res = await api(`/api/stories/${storyId}/render-video`, { method: 'POST' });
       if (res.job_uid) {
         pollJobUntilDone(res.job_uid, 'Story Video Render');
       } else {
+        setActiveJob(null);
         notify(res.message || 'Rendering started!');
         await loadAll();
         setLoading(false);
       }
     } catch (err) {
+      setActiveJob(null);
       notify(`Video render failed: ${err.message}`);
       setLoading(false);
     }
@@ -527,6 +558,38 @@ export default function App() {
             </button>
           </div>
         </div>
+
+        {activeJob && (
+          <div
+            className="card"
+            style={{
+              background: 'linear-gradient(135deg, rgba(16, 185, 129, 0.12) 0%, rgba(59, 130, 246, 0.12) 100%)',
+              border: '1px solid rgba(16, 185, 129, 0.5)',
+              marginBottom: 16,
+              padding: '14px 18px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 16,
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+              <RefreshCw size={22} className="spin" style={{ color: 'var(--accent)', flexShrink: 0 }} />
+              <div>
+                <div style={{ fontWeight: 600, color: 'var(--accent)', fontSize: '0.94rem', display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <span>🎬 {activeJob.taskName} Active</span>
+                  <span className="badge badge-blue" style={{ fontSize: '0.72rem' }}>In Progress</span>
+                </div>
+                <div style={{ fontSize: '0.86rem', color: 'var(--text)', marginTop: 4 }}>
+                  {activeJob.label}
+                </div>
+              </div>
+            </div>
+            <span style={{ fontSize: '0.8rem', color: 'var(--muted)', whiteSpace: 'nowrap' }}>
+              Free Tier Cloud Engine
+            </span>
+          </div>
+        )}
 
         {toast && <div className="toast">{toast}</div>}
 
@@ -755,6 +818,30 @@ export default function App() {
                 </button>
               </div>
             </div>
+
+            {activeJob && (
+              <div
+                className="card"
+                style={{
+                  background: 'rgba(59, 130, 246, 0.08)',
+                  border: '1px solid rgba(59, 130, 246, 0.35)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 14,
+                  padding: '16px 20px',
+                }}
+              >
+                <RefreshCw size={22} className="spin" style={{ color: 'var(--blue)', flexShrink: 0 }} />
+                <div>
+                  <div style={{ fontWeight: 600, color: 'var(--blue)', fontSize: '0.94rem' }}>
+                    {activeJob.taskName} in Progress...
+                  </div>
+                  <div style={{ fontSize: '0.86rem', color: 'var(--text)', marginTop: 4 }}>
+                    {activeJob.label}
+                  </div>
+                </div>
+              </div>
+            )}
 
             {videosData.videos.length === 0 ? (
               <div className="card" style={{ textAlign: 'center', padding: '36px 20px' }}>

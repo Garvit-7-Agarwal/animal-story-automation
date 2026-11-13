@@ -113,17 +113,15 @@ class AnimationEngine:
                         expression=expr,
                     )
 
-                # 3. Apply smooth camera movement (zoom / pan / comedy shake)
-                np_frame = np.array(frame)
-                np_frame = self._apply_camera_motion(np_frame, camera_direction, progress, t)
-
-                # 4. Overlay crisp readable subtitle card (drawn after camera so text stays sharp)
+                # 3. Overlay crisp readable subtitle card directly in Pillow
                 if subtitle_text:
-                    pil_out = Image.fromarray(np_frame)
-                    d2 = ImageDraw.Draw(pil_out, "RGBA")
                     speaker_name = next((c["name"] for c in characters if c["slug"] == speaker_slug), speaker_slug.title())
-                    self._draw_subtitle_card(d2, w, h, speaker_name, subtitle_text, font, name_font)
-                    np_frame = np.array(pil_out)
+                    self._draw_subtitle_card(draw, w, h, speaker_name, subtitle_text, font, name_font)
+
+                # 4. Single conversion to numpy and optional camera motion
+                np_frame = np.array(frame)
+                if camera_direction and camera_direction != "none":
+                    np_frame = self._apply_camera_motion(np_frame, camera_direction, progress, t)
 
                 proc.stdin.write(np_frame.tobytes())
 

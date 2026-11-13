@@ -61,9 +61,9 @@ class QualityChecker:
 
                 if not checks["is_vertical_9_16"]:
                     checks["errors"].append(f"Expected 1080x1920, got {w}x{h}.")
-                if fps < 23.5:
-                    checks["errors"].append(f"FPS too low: {fps}.")
-                if dur < 15.0:
+                if fps < (settings.VIDEO_FPS - 1.0):
+                    checks["errors"].append(f"FPS too low: {fps} (minimum {settings.VIDEO_FPS}).")
+                if dur < settings.VIDEO_MIN_DURATION * 0.5:
                     checks["errors"].append(f"Video too short: {dur:.1f}s.")
             else:
                 checks["errors"].append("OpenCV failed to open video file.")

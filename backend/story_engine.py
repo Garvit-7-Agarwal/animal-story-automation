@@ -427,22 +427,18 @@ Generate 6 scenes totaling 45-52 seconds: Hook, Intro, Conflict, Escalation, Twi
 
         if language == "hi":
             hook_line = f"अरे रुको! देखो {lead.name} को जंगल में क्या अनोखी चीज़ मिली!"
-            intro_line = f"{friend.name}, जल्दी आओ! देखो, {conflict_hi}!"
-            conflict_line = "अरे नहीं! अब हम क्या करेंगे? हमें कुछ सोचना होगा!"
-            escalation_line = f"{wildcard.name}, ज़रा देखो! मेरे पास एक बहुत बढ़िया आईडिया है!"
-            climax_line = f"अरे वाह! मज़ा आ गया! {twist_hi}!"
+            intro_line = f"{friend.name}, जल्दी आओ! देखो, {conflict_hi}! अब हम क्या करेंगे?"
+            twist_line = f"ज़रा देखो {wildcard.name}! मेरे पास एक आईडिया है! {twist_hi}!"
             ending_line = "सच्चे दोस्त हमेशा साथ निभाते हैं! और मज़ेदार कहानियों के लिए सब्सक्राइब करें!"
         else:
             hook_line = f"Wait! Look what {lead.name} just found in the jungle!"
-            intro_line = f"{friend.name}, come quick! Look, {conflict_en}!"
-            conflict_line = "Oh no! What do we do now? We need a quick plan!"
-            escalation_line = f"Look, {wildcard.name}! I have a super fun idea!"
-            climax_line = f"Yay! It worked! {twist_en}!"
+            intro_line = f"{friend.name}, come quick! Look, {conflict_en}! What do we do now?"
+            twist_line = f"Look, {wildcard.name}! I have a super fun idea! {twist_en}!"
             ending_line = "Best friends always help each other! Subscribe for more fun animal stories!"
 
         scenes = [
             {
-                "duration_sec": 6.0,
+                "duration_sec": 5.0,
                 "characters": [lead.slug],
                 "environment": env_primary,
                 "camera_direction": "dynamic_zoom_in",
@@ -453,59 +449,37 @@ Generate 6 scenes totaling 45-52 seconds: Hook, Intro, Conflict, Escalation, Twi
                 "visual_prompt": f"3D cartoon {lead.species} {lead.name} in {lead.clothing}, shocked wide eyes, {env_primary}",
             },
             {
-                "duration_sec": 8.0,
+                "duration_sec": 6.0,
                 "characters": [lead.slug, friend.slug],
                 "environment": env_primary,
                 "camera_direction": "pan_left_to_right",
-                "actions": f"{lead.name} runs up to {friend.name} waving paws excitedly",
+                "actions": f"{lead.name} runs up to {friend.name} waving paws excitedly to show the surprise",
                 "dialogue": [{"speaker": lead.slug, "text": intro_line, "emotion": "excited"}],
                 "facial_expressions": {lead.slug: "excited", friend.slug: "curious"},
                 "audio_requirements": "playful_marimba + footsteps",
                 "visual_prompt": f"{lead.name} and {friend.name} talking animatedly in {env_primary}",
             },
             {
-                "duration_sec": 8.0,
-                "characters": [lead.slug, friend.slug],
-                "environment": env_primary,
-                "camera_direction": "close_up_reaction",
-                "actions": f"{friend.name} inspects the mess and drops jaw in disbelief",
-                "dialogue": [{"speaker": friend.slug, "text": conflict_line, "emotion": "worried"}],
-                "facial_expressions": {lead.slug: "nervous", friend.slug: "worried"},
-                "audio_requirements": "suspense_pizzicato + boing",
-                "visual_prompt": f"Close up of {friend.name} looking worried next to {lead.name}",
-            },
-            {
-                "duration_sec": 8.0,
-                "characters": [lead.slug, friend.slug, wildcard.slug],
-                "environment": env_climax,
-                "camera_direction": "wide_establishing_tilt",
-                "actions": f"{wildcard.name} arrives just in time as {lead.name} spots a clever solution",
-                "dialogue": [{"speaker": lead.slug, "text": escalation_line, "emotion": "determined"}],
-                "facial_expressions": {lead.slug: "happy", wildcard.slug: "surprised"},
-                "audio_requirements": "rising_adventure_strings + sparkle",
-                "visual_prompt": f"Trio {lead.name}, {friend.name}, {wildcard.name} in {env_climax}",
-            },
-            {
-                "duration_sec": 9.0,
+                "duration_sec": 6.0,
                 "characters": [lead.slug, friend.slug, wildcard.slug],
                 "environment": env_climax,
                 "camera_direction": "comedy_shake_punch",
-                "actions": f"Big dramatic leap and {twist_en}",
-                "dialogue": [{"speaker": wildcard.slug, "text": climax_line, "emotion": "amazed"}],
+                "actions": f"{wildcard.name} leaps in with a bright idea and {twist_en}",
+                "dialogue": [{"speaker": wildcard.slug, "text": twist_line, "emotion": "amazed"}],
                 "facial_expressions": {lead.slug: "laughing", friend.slug: "amazed", wildcard.slug: "happy"},
-                "audio_requirements": "triumphant_chime + pop",
-                "visual_prompt": f"Climax celebration in {env_climax} with sparkles",
+                "audio_requirements": "rising_adventure_strings + triumphant_chime",
+                "visual_prompt": f"Climax celebration in {env_climax} with {lead.name}, {friend.name}, and {wildcard.name}",
             },
             {
-                "duration_sec": 7.0,
+                "duration_sec": 6.0,
                 "characters": [lead.slug, friend.slug],
                 "environment": env_climax,
                 "camera_direction": "dynamic_zoom_in",
-                "actions": f"{lead.name} and {friend.name} high-five and wave warmly at the viewer",
-                "dialogue": [{"speaker": friend.slug, "text": ending_line, "emotion": "warm"}],
+                "actions": f"{lead.name} and {friend.name} high-five warmly and wave goodbye to the viewer",
+                "dialogue": [{"speaker": lead.slug, "text": ending_line, "emotion": "warm"}],
                 "facial_expressions": {lead.slug: "happy", friend.slug: "happy"},
                 "audio_requirements": "warm_piano_outro + chime",
-                "visual_prompt": f"Heartwarming ending with {lead.name} and {friend.name} waving",
+                "visual_prompt": f"Heartwarming ending with {lead.name} and {friend.name} waving happily",
             },
         ]
 

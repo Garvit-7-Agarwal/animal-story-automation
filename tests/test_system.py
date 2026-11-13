@@ -67,8 +67,8 @@ def test_story_generation_en_and_hi():
         st_hi = eng.generate_story(category="emotional_friendship", language="hi")
         assert st_en.id != st_hi.id
         assert st_en.story_hash != st_hi.story_hash
-        assert len(st_en.scenes) >= 5
-        assert len(st_hi.scenes) >= 5
+        assert len(st_en.scenes) >= 4
+        assert len(st_hi.scenes) >= 4
     finally:
         db.close()
 
@@ -80,7 +80,7 @@ def test_full_video_production_and_qa():
         story = eng.generate_story(category="jungle_adventure", language="en")
         # Shorten scene durations slightly for fast unit test execution while verifying real FFmpeg output
         for sc in story.scenes:
-            sc.duration_sec = 3.0
+            sc.duration_sec = 5.0
         db.commit()
 
         provider = VideoGenerator(db).render_story_scenes(story)
