@@ -115,7 +115,7 @@ class VideoEditor:
 
         out_video = settings.generated_dir / "videos" / f"story_{story.id}.mp4"
         ffmpeg = get_ffmpeg_exe()
-        cmd = [
+        cmd_copy = [
             ffmpeg,
             "-y",
             "-f", "concat",
@@ -124,20 +124,39 @@ class VideoEditor:
             "-i", str(master_wav),
             "-map", "0:v:0",
             "-map", "1:a:0",
-            "-c:v", "libx264",
-            "-preset", "ultrafast",
-            "-threads", "2",
-            "-pix_fmt", "yuv420p",
-            "-r", str(settings.VIDEO_FPS),
+            "-c:v", "copy",
             "-c:a", "aac",
             "-b:a", "192k",
             "-shortest",
             "-movflags", "+faststart",
             str(out_video),
         ]
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
+        proc = subprocess.run(cmd_copy, capture_output=True, text=True, timeout=60)
         if proc.returncode != 0:
-            raise RuntimeError(f"FFmpeg assembly failed: {proc.stderr[-500:]}")
+            # Fallback to fast re-encode if copy demuxer is incompatible
+            cmd_reencode = [
+                ffmpeg,
+                "-y",
+                "-f", "concat",
+                "-safe", "0",
+                "-i", str(concat_txt),
+                "-i", str(master_wav),
+                "-map", "0:v:0",
+                "-map", "1:a:0",
+                "-c:v", "libx264",
+                "-preset", "ultrafast",
+                "-threads", "2",
+                "-pix_fmt", "yuv420p",
+                "-r", str(settings.VIDEO_FPS),
+                "-c:a", "aac",
+                "-b:a", "192k",
+                "-shortest",
+                "-movflags", "+faststart",
+                str(out_video),
+            ]
+            proc = subprocess.run(cmd_reencode, capture_output=True, text=True, timeout=120)
+            if proc.returncode != 0:
+                raise RuntimeError(f"FFmpeg assembly failed: {proc.stderr[-500:]}")
 
         video = self.db.query(Video).filter(Video.story_id == story.id).first()
         if not video:

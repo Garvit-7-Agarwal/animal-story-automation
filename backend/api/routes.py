@@ -343,6 +343,21 @@ def render_story_video(story_id: int, db: Session = Depends(get_db)) -> Dict[str
 @router.post("/videos/generate-full", dependencies=[Depends(require_auth)])
 def generate_full_short(req: GenerateStoryRequest, db: Session = Depends(get_db)) -> Dict[str, Any]:
     """Asynchronously generates an original script and renders the complete video in background."""
+    active = (
+        db.query(PipelineJob)
+        .filter(
+            PipelineJob.status == "running",
+            PipelineJob.job_type.in_(["studio_video_generation", "daily_pipeline", "story_render"]),
+        )
+        .first()
+    )
+    if active:
+        return {
+            "status": "processing",
+            "job_uid": active.job_uid,
+            "message": "A video production job is already in progress.",
+        }
+
     job_uid = f"studio_{uuid.uuid4().hex[:10]}"
     job = PipelineJob(
         job_uid=job_uid,
@@ -571,17 +586,27 @@ def youtube_oauth_callback(
 def _to_media_url(file_path: str) -> str:
     if not file_path:
         return ""
+    if file_path.startswith("/media/"):
+        return file_path
     p = Path(file_path)
     try:
-        rel = p.relative_to(settings.generated_dir)
+        rel = p.resolve().relative_to(settings.generated_dir.resolve())
         return f"/media/generated/{rel.as_posix()}"
-    except ValueError:
+    except (ValueError, Exception):
         pass
     try:
-        rel = p.relative_to(settings.assets_dir)
+        rel = p.resolve().relative_to(settings.assets_dir.resolve())
         return f"/media/assets/{rel.as_posix()}"
-    except ValueError:
-        return ""
+    except (ValueError, Exception):
+        pass
+    posix = p.as_posix()
+    if "videos" in posix or p.name.endswith(".mp4"):
+        return f"/media/generated/videos/{p.name}"
+    if "thumbnails" in posix or p.name.endswith(".jpg") or p.name.endswith(".png"):
+        return f"/media/generated/thumbnails/{p.name}"
+    if "audio" in posix or p.name.endswith(".wav") or p.name.endswith(".mp3"):
+        return f"/media/generated/audio/{p.name}"
+    return f"/media/generated/{p.name}"
 
 
 def _serialize_story(s: Story, include_scenes: bool = False) -> Dict[str, Any]:
