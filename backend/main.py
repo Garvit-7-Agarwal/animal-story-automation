@@ -15,6 +15,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from backend.api.routes import router
+from backend.mouse.studio import router as mouse_router
 from backend.character_manager import CharacterManager
 from backend.config import settings
 from backend.database import db_session, init_db
@@ -83,6 +84,7 @@ async def global_exception_handler(request: Request, exc: Exception):
 
 
 app.include_router(router)
+app.include_router(mouse_router)
 
 # Serve generated videos, thumbnails, scenes, audio, and character reference images
 app.mount("/media/generated", StaticFiles(directory=str(settings.generated_dir)), name="generated_media")
