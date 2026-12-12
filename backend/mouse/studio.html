@@ -1,0 +1,14 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Pip’s Pocket · Mouse Story Studio</title>
+<style>*{box-sizing:border-box}body{max-width:680px;margin:6vh auto;padding:20px;background:#fcf4de;color:#263f40;font:17px/1.55 system-ui}h1{font: bold 3.2rem Georgia;margin:.35em 0}button,select{font:inherit;padding:.5em;margin:5px 0;border-radius:6px}button{cursor:pointer;background:#305d59;color:white;border:0;padding:.62em 1em}a{color:#245c60}video{max-height:65vh;max-width:100%;border-radius:12px}label{display:block}small{display:block}</style>
+<a href="/">Animal Story AI Studio</a><h1>Pip’s Pocket</h1><p>A little gray mouse, a red scarf, and a different adventure every day.</p>
+<label>Voiceover <select id="lang"><option value="en">English</option><option value="hi">हिन्दी</option></select></label>
+<label>Episode <select id="story"></select></label><button id="make" disabled>Render preview</button><p id="note" role="status"></p><video id="player" controls hidden playsinline></video>
+<details><summary>Daily YouTube releases</summary><p>Release times are 8:15 am, 11:15 am, 2:15 pm, 5:15 pm and 8:15 pm in India. Connect your channel under Automation in the main studio. Then copy its encrypted connection into the Render environment variable <code>MOUSE_YOUTUBE_CONNECTION</code> and deploy.</p><button id="copy">Copy encrypted YouTube connection</button></details>
+<script>
+const $=id=>document.getElementById(id)
+async function api(url,method='GET'){const r=await fetch(url,{method,cache:'no-store'});if(r.status===401)throw Error('Sign in to Animal Story AI Studio using the link above, then reload this page.');const d=await r.json();if(!r.ok)throw Error(d.detail||'Request failed');return d}
+async function choices(){try{const items=await api('/api/mouse/catalog?language='+$('lang').value);$('story').replaceChildren(...items.map(i=>new Option(i.title,i.id)));$('make').disabled=false}catch(e){$('note').textContent=e.message}}
+$('lang').onchange=choices;choices();
+$('make').onclick=async()=>{try{$('make').disabled=true;$('player').hidden=true;let s=await api('/api/mouse/preview/'+$('story').value+'?language='+$('lang').value,'POST');while(s.state==='running'){$('note').textContent=s.stage||'Rendering…';await new Promise(r=>setTimeout(r,3500));s=await api('/api/mouse/preview/status/'+s.key)}if(s.state!=='ready')throw Error(s.stage);$('player').src=s.url;$('player').hidden=false;$('note').textContent='Preview ready.'}catch(e){$('note').textContent=e.message}finally{$('make').disabled=false}};
+$('copy').onclick=async()=>{try{const d=await api('/api/mouse/connection','POST');await navigator.clipboard.writeText(d.sealed);$('note').textContent='Encrypted connection copied for '+d.channel+'.'}catch(e){$('note').textContent=e.message}};
+</script></html>
