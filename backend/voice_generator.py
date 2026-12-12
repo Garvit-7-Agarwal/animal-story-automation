@@ -109,6 +109,15 @@ def _write_wav(path: Path, samples: np.ndarray, sample_rate: int = 22050) -> Non
 class VoiceGenerator:
     """Generates character-consistent Hindi & English speech using free TTS providers."""
 
+    NARRATOR_VOICE_PROFILE: Dict[str, Any] = {
+        "hi_edge": settings.NARRATOR_VOICE_HI,
+        "en_edge": settings.NARRATOR_VOICE_EN,
+        "macos_en": "Aman",
+        "pitch_hz": "+0Hz",
+        "rate": "+15%",
+        "synth_base_hz": 195,
+    }
+
     def __init__(self, db: Optional[Session] = None):
         self.db = db
         self.cost_manager = CostManager(db)
@@ -162,48 +171,52 @@ class VoiceGenerator:
     def _try_edge_tts(
         text: str, out_wav_path: Path, voice_profile: Dict[str, Any], language: str
     ) -> bool:
-        try:
-            import edge_tts
+        import time
 
-            voice = (
-                voice_profile.get("hi_edge", "hi-IN-SwaraNeural")
-                if language == "hi"
-                else voice_profile.get("en_edge", "en-US-AnaNeural")
-            )
-            rate = voice_profile.get("rate", "+0%")
-            pitch = voice_profile.get("pitch_hz", "+0Hz")
-            mp3_tmp = out_wav_path.with_suffix(".mp3")
-
-            async def _run() -> None:
-                comm = edge_tts.Communicate(text, voice=voice, rate=rate, pitch=pitch)
-                await comm.save(str(mp3_tmp))
-
+        for attempt in range(2):
             try:
-                loop = asyncio.get_running_loop()
-            except RuntimeError:
-                loop = None
+                import edge_tts
 
-            if loop and loop.is_running():
-                # Run in a fresh thread if called inside FastAPI async context
-                import concurrent.futures
-
-                with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
-                    pool.submit(lambda: asyncio.run(_run())).result(timeout=20)
-            else:
-                asyncio.run(_run())
-
-            if mp3_tmp.exists() and mp3_tmp.stat().st_size > 500:
-                ffmpeg = get_ffmpeg_exe()
-                subprocess.run(
-                    [ffmpeg, "-y", "-i", str(mp3_tmp), "-ar", "22050", "-ac", "1", str(out_wav_path)],
-                    capture_output=True,
-                    timeout=15,
-                    check=True,
+                voice = (
+                    voice_profile.get("hi_edge", settings.NARRATOR_VOICE_HI)
+                    if language == "hi"
+                    else voice_profile.get("en_edge", settings.NARRATOR_VOICE_EN)
                 )
-                mp3_tmp.unlink(missing_ok=True)
-                return out_wav_path.exists()
-        except Exception as exc:
-            logger.debug("edge-tts unavailable, falling back: %s", exc)
+                rate = voice_profile.get("rate", "+0%")
+                pitch = voice_profile.get("pitch_hz", "+0Hz")
+                mp3_tmp = out_wav_path.with_suffix(".mp3")
+
+                async def _run() -> None:
+                    comm = edge_tts.Communicate(text, voice=voice, rate=rate, pitch=pitch)
+                    await comm.save(str(mp3_tmp))
+
+                try:
+                    loop = asyncio.get_running_loop()
+                except RuntimeError:
+                    loop = None
+
+                if loop and loop.is_running():
+                    import concurrent.futures
+
+                    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+                        pool.submit(lambda: asyncio.run(_run())).result(timeout=25)
+                else:
+                    asyncio.run(_run())
+
+                if mp3_tmp.exists() and mp3_tmp.stat().st_size > 500:
+                    ffmpeg = get_ffmpeg_exe()
+                    subprocess.run(
+                        [ffmpeg, "-y", "-i", str(mp3_tmp), "-ar", "22050", "-ac", "1", str(out_wav_path)],
+                        capture_output=True,
+                        timeout=20,
+                        check=True,
+                    )
+                    mp3_tmp.unlink(missing_ok=True)
+                    return out_wav_path.exists()
+            except Exception as exc:
+                logger.debug("edge-tts attempt %d failed: %s", attempt + 1, exc)
+                if attempt == 0:
+                    time.sleep(0.4)
         return False
 
     @staticmethod

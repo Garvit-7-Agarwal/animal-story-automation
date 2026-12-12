@@ -6,6 +6,7 @@ import hashlib
 import json
 import logging
 import random
+import uuid
 from typing import Any, Dict, List, Optional
 
 import httpx
@@ -14,7 +15,8 @@ from sqlalchemy.orm import Session
 from backend.character_manager import CharacterManager
 from backend.config import settings
 from backend.cost_manager import CostManager
-from backend.database import Character, Scene, Story
+from backend.database import Character, Scene, Story, StorySeries
+from backend.hindi_series_templates import CHAR_HINDI_MAP, build_10_part_series_payload
 
 logger = logging.getLogger(__name__)
 
@@ -58,6 +60,172 @@ class StoryEngine:
         self.cost_manager = CostManager(db)
         self.char_manager = CharacterManager(db)
 
+    def _pick_fresh_cast(self, all_chars: List[Character], count: int = 3) -> List[Character]:
+        """Pick varied animals so each story/series features different characters."""
+        last_series = self.db.query(StorySeries).order_by(StorySeries.id.desc()).first()
+        recent_slugs: set[str] = set()
+        if last_series:
+            recent_slugs = set(json.loads(last_series.characters_json or "[]"))
+        fresh = [c for c in all_chars if c.slug not in recent_slugs]
+        pool = fresh if len(fresh) >= count else all_chars
+        return random.sample(pool, k=min(count, len(pool)))
+
+    def generate_series(
+        self,
+        category: Optional[str] = None,
+        character_slugs: Optional[List[str]] = None,
+        language: Optional[str] = None,
+        total_parts: int = 10,
+    ) -> StorySeries:
+        """Create a complete 10-part connected Hindi animal story series (~60s each, 0 paid credits)."""
+        self.char_manager.seed_universe()
+        all_chars = self.db.query(Character).all()
+        char_by_slug = {c.slug: c for c in all_chars}
+
+        category = category or random.choice(["funny_animal", "emotional_friendship"])
+        language = language or "hi"
+
+        if character_slugs:
+            selected_chars = [char_by_slug[s] for s in character_slugs if s in char_by_slug]
+        else:
+            selected_chars = self._pick_fresh_cast(all_chars, count=3)
+        if not selected_chars:
+            selected_chars = all_chars[:3]
+
+        series_count = self.db.query(StorySeries).count() + 1
+        payload = build_10_part_series_payload(
+            category=category,
+            char_slugs=[c.slug for c in selected_chars],
+            series_index=series_count,
+        )
+        self.cost_manager.record_usage("local_story_synth", "generate_10_part_series", 1, f"category={category}")
+
+        existing_hashes = {row[0] for row in self.db.query(Story.story_hash).all()}
+        series = StorySeries(
+            series_uid=f"series_{uuid.uuid4().hex[:10]}",
+            title=payload["title"][:190],
+            title_hi=payload["title_hi"][:190],
+            category=category,
+            theme=payload["theme"][:190],
+            moral_hi=payload["moral_hi"],
+            characters_json=json.dumps([c.slug for c in selected_chars]),
+            total_parts=total_parts,
+            design_palette_idx=(series_count - 1) % 6,
+            language=language,
+            status="active",
+        )
+        self.db.add(series)
+        self.db.flush()
+
+        base_ep_count = self.db.query(Story).count()
+        tone = self._tone_for_category(category)
+
+        for idx, ep in enumerate(payload["episodes"][:total_parts], start=1):
+            ep_title = ep["title"]
+            if series_count > 6:
+                ep_title = f"{ep['title']} (S{series_count})"
+            ep_hash = hashlib.sha256(
+                f"{series.series_uid}:part_{ep['part_number']}:{ep_title}".encode("utf-8")
+            ).hexdigest()
+            if ep_hash in existing_hashes:
+                ep_hash = hashlib.sha256(
+                    f"{series.series_uid}:part_{ep['part_number']}:{uuid.uuid4().hex[:6]}".encode("utf-8")
+                ).hexdigest()
+
+            total_dur = sum(float(s.get("duration_sec", 11.6)) for s in ep["scenes"])
+            story = Story(
+                series_id=series.id,
+                part_number=ep["part_number"],
+                total_parts=total_parts,
+                title=ep_title[:190],
+                title_hi=ep.get("title_hi", "")[:190],
+                category=category,
+                theme=ep.get("theme", payload["theme"])[:145],
+                opening_hook=ep["opening_hook"],
+                previous_ending_state=ep.get("previous_ending_state", ""),
+                ending_state=ep.get("ending_state", ""),
+                moral_hi=ep.get("moral_hi", ""),
+                key_scene_index=int(ep.get("key_scene_index", 3)),
+                narration_mode="single_narrator_silent_animals",
+                emotional_tone=tone,
+                dialogue_style="single_hindi_narrator",
+                language=language,
+                target_duration_sec=round(total_dur, 1),
+                characters_used_json=json.dumps([c.slug for c in selected_chars]),
+                script_json=json.dumps(ep, ensure_ascii=False),
+                story_hash=ep_hash,
+                llm_provider="local_story_synth",
+                series_name=ep.get("series_name", payload["title_hi"])[:118],
+                episode_number=base_ep_count + idx,
+                status="scripted",
+            )
+            self.db.add(story)
+            self.db.flush()
+
+            for s_idx, sc in enumerate(ep["scenes"], start=1):
+                scene = Scene(
+                    story_id=story.id,
+                    scene_index=s_idx,
+                    duration_sec=float(sc.get("duration_sec", 11.6)),
+                    characters_json=json.dumps(sc.get("characters", [c.slug for c in selected_chars])),
+                    environment=sc.get("environment", "sunny_jungle_clearing"),
+                    camera_direction=sc.get("camera_direction", "dynamic_zoom_in"),
+                    actions=sc.get("actions", ""),
+                    dialogue_json=json.dumps(sc.get("dialogue", []), ensure_ascii=False),
+                    facial_expressions_json=json.dumps(sc.get("facial_expressions", {})),
+                    actor_motions_json=json.dumps(sc.get("actor_motions", {})),
+                    audio_requirements=sc.get("audio_requirements", "warm_indian_story_ambience"),
+                    visual_prompt=sc.get("visual_prompt", ""),
+                    status="pending",
+                )
+                self.db.add(scene)
+
+        self.db.commit()
+        self.db.refresh(series)
+        return series
+
+    def get_next_episode_to_produce(
+        self,
+        category: Optional[str] = None,
+        language: Optional[str] = None,
+    ) -> Story:
+        """Return the next unrendered Part (1..10) in the active series, or auto-start a fresh 10-part series."""
+        active_series = (
+            self.db.query(StorySeries)
+            .filter(StorySeries.status == "active")
+            .order_by(StorySeries.id.desc())
+            .first()
+        )
+        if active_series:
+            pending_ep = (
+                self.db.query(Story)
+                .filter(
+                    Story.series_id == active_series.id,
+                    Story.status.in_(["scripted", "failed", "qa_failed"]),
+                )
+                .order_by(Story.part_number.asc())
+                .first()
+            )
+            if pending_ep:
+                return pending_ep
+            # All 10 parts of this series are produced! Mark completed.
+            active_series.status = "completed"
+            self.db.commit()
+
+        new_series = self.generate_series(
+            category=category or random.choice(["funny_animal", "emotional_friendship"]),
+            language=language or "hi",
+            total_parts=10,
+        )
+        first_ep = (
+            self.db.query(Story)
+            .filter(Story.series_id == new_series.id)
+            .order_by(Story.part_number.asc())
+            .first()
+        )
+        assert first_ep is not None
+        return first_ep
+
     def generate_story(
         self,
         category: Optional[str] = None,
@@ -77,11 +245,9 @@ class StoryEngine:
         hook_style = hook_style or random.choice(["shocking_question", "funny_mishap", "urgent_mystery", "emotional_twist"])
 
         if not character_slugs:
-            # Always keep primary character Momo prominent, paired with 1-2 others
-            others = [c.slug for c in all_chars if c.slug != "momo"]
-            chosen_others = random.sample(others, k=min(2, len(others)))
-            character_slugs = ["momo"] + chosen_others
-        selected_chars = [char_by_slug[s] for s in character_slugs if s in char_by_slug]
+            selected_chars = self._pick_fresh_cast(all_chars, count=3)
+        else:
+            selected_chars = [char_by_slug[s] for s in character_slugs if s in char_by_slug]
         if not selected_chars:
             selected_chars = all_chars[:3]
 
@@ -129,15 +295,18 @@ class StoryEngine:
             category=category,
             theme=story_payload.get("theme", f"{category} with {selected_chars[0].name}"),
             opening_hook=story_payload["opening_hook"],
+            moral_hi=story_payload.get("moral_hi", ""),
+            key_scene_index=int(story_payload.get("key_scene_index", 3)),
+            narration_mode=story_payload.get("narration_mode", "single_narrator_silent_animals"),
             emotional_tone=tone,
-            dialogue_style=story_payload.get("dialogue_style", "expressive_cinematic"),
+            dialogue_style=story_payload.get("dialogue_style", "single_hindi_narrator"),
             language=language,
             target_duration_sec=round(total_duration, 1),
             characters_used_json=json.dumps([c.slug for c in selected_chars]),
             script_json=json.dumps(story_payload, ensure_ascii=False),
             story_hash=story_hash,
             llm_provider=provider_used,
-            series_name=story_payload.get("series_name", "Sunbeam Grove Tales"),
+            series_name=story_payload.get("series_name", "नन्हे दोस्तों की कहानियाँ" if language == "hi" else "Sunbeam Grove Tales"),
             episode_number=self.db.query(Story).count() + 1,
             status="scripted",
         )
@@ -148,13 +317,14 @@ class StoryEngine:
             scene = Scene(
                 story_id=story.id,
                 scene_index=idx,
-                duration_sec=float(sc.get("duration_sec", 8.0)),
+                duration_sec=float(sc.get("duration_sec", 11.5)),
                 characters_json=json.dumps(sc.get("characters", [c.slug for c in selected_chars])),
                 environment=sc.get("environment", "sunny_jungle_clearing"),
                 camera_direction=sc.get("camera_direction", "dynamic_zoom_in"),
                 actions=sc.get("actions", ""),
                 dialogue_json=json.dumps(sc.get("dialogue", []), ensure_ascii=False),
                 facial_expressions_json=json.dumps(sc.get("facial_expressions", {})),
+                actor_motions_json=json.dumps(sc.get("actor_motions", {})),
                 audio_requirements=sc.get("audio_requirements", "upbeat_jungle_ambience"),
                 visual_prompt=sc.get("visual_prompt", ""),
                 status="pending",
@@ -426,58 +596,101 @@ Generate 6 scenes totaling 45-52 seconds: Hook, Intro, Conflict, Escalation, Twi
         env_climax = random.choice([e for e in ENVIRONMENTS if e != env_primary])
 
         if language == "hi":
-            hook_line = f"अरे रुको! देखो {lead.name} को जंगल में क्या अनोखी चीज़ मिली!"
-            intro_line = f"{friend.name}, जल्दी आओ! देखो, {conflict_hi}! अब हम क्या करेंगे?"
-            twist_line = f"ज़रा देखो {wildcard.name}! मेरे पास एक आईडिया है! {twist_hi}!"
-            ending_line = "सच्चे दोस्त हमेशा साथ निभाते हैं! और मज़ेदार कहानियों के लिए सब्सक्राइब करें!"
+            lead_hi = CHAR_HINDI_MAP.get(lead.slug, (lead.name, lead.name))[0]
+            friend_hi = CHAR_HINDI_MAP.get(friend.slug, (friend.name, friend.name))[0]
+            wild_hi = CHAR_HINDI_MAP.get(wildcard.slug, (wildcard.name, wildcard.name))[0]
+            hook_line = f"सुबह की धूप में {lead_hi} और {friend_hi} जंगल में टहल रहे थे, तभी उनकी नज़र एक अनोखी चमकती चीज़ पर पड़ी!"
+            intro_line = f"दोनों बिना बोले हैरानी से पास गए। देखो, {conflict_hi}! दोनों एक-दूसरे की आँखों में देखकर सोचने लगे कि अब क्या करें?"
+            build_line = f"तभी दूर से {wild_hi} उछलते हुए वहाँ आ पहुँचे और इशारों से अपने दोस्तों को हिम्मत बंधाते हुए मदद के लिए तैयार हो गए।"
+            twist_line = f"सबने चुपचाप अपनी आँखों से इशारा किया और कमाल हो गया—{twist_hi}! सभी दोस्त खुशी से झूम उठे।"
+            moral_hi = "सीख: सच्चे दोस्त बिना कहे एक-दूसरे की बात समझ जाते हैं और मिलकर हर मुश्किल आसान बना देते हैं!"
+            ending_line = f"{moral_hi} ऐसी ही प्यारी कहानियों के लिए चैनल सब्सक्राइब करें!"
+            series_name = "नन्हे दोस्तों की कहानियाँ"
         else:
-            hook_line = f"Wait! Look what {lead.name} just found in the jungle!"
-            intro_line = f"{friend.name}, come quick! Look, {conflict_en}! What do we do now?"
-            twist_line = f"Look, {wildcard.name}! I have a super fun idea! {twist_en}!"
-            ending_line = "Best friends always help each other! Subscribe for more fun animal stories!"
+            hook_line = f"Look! In the sunny morning grove, {lead.name} and {friend.name} spotted something bright shining near the big banyan tree!"
+            intro_line = f"Without saying a word, they exchanged wide-eyed glances—{conflict_en}! Both wondered what to do next."
+            build_line = f"Just then, {wildcard.name} hopped in cheerfully and nodded kindly to help his two friends solve the surprise."
+            twist_line = f"With clever teamwork and happy smiles, {twist_en}! Every friend cheered together!"
+            moral_hi = "Moral: True friends always understand each other and help together!"
+            ending_line = f"{moral_hi} Subscribe for more animal stories!"
+            series_name = "Sunbeam Grove Tales"
 
         scenes = [
             {
-                "duration_sec": 5.0,
-                "characters": [lead.slug],
+                "duration_sec": 11.2,
+                "characters": [lead.slug, friend.slug],
                 "environment": env_primary,
                 "camera_direction": "dynamic_zoom_in",
-                "actions": f"{lead.name} gasps wide-eyed directly at camera with dramatic motion lines",
-                "dialogue": [{"speaker": lead.slug, "text": hook_line, "emotion": "shocked"}],
-                "facial_expressions": {lead.slug: "surprised"},
+                "actions": f"{lead.name} and {friend.name} notice a glowing surprise wide-eyed",
+                "dialogue": [{"speaker": "narrator", "text": hook_line, "emotion": "narrator"}],
+                "facial_expressions": {lead.slug: "surprised", friend.slug: "curious"},
+                "actor_motions": {
+                    lead.slug: {"gaze": "wide", "movement": "hop", "cue": "sparkle"},
+                    friend.slug: {"gaze": "look_partner", "movement": "nod", "cue": "question"},
+                },
                 "audio_requirements": "punchy_whoosh + upbeat_hook_beat",
-                "visual_prompt": f"3D cartoon {lead.species} {lead.name} in {lead.clothing}, shocked wide eyes, {env_primary}",
+                "visual_prompt": f"3D cartoon {lead.species} {lead.name} and {friend.name}, {env_primary}",
             },
             {
-                "duration_sec": 6.0,
+                "duration_sec": 11.6,
                 "characters": [lead.slug, friend.slug],
                 "environment": env_primary,
                 "camera_direction": "pan_left_to_right",
-                "actions": f"{lead.name} runs up to {friend.name} waving paws excitedly to show the surprise",
-                "dialogue": [{"speaker": lead.slug, "text": intro_line, "emotion": "excited"}],
-                "facial_expressions": {lead.slug: "excited", friend.slug: "curious"},
+                "actions": f"{lead.name} and {friend.name} look worriedly at each other and inspect the problem silently",
+                "dialogue": [{"speaker": "narrator", "text": intro_line, "emotion": "narrator"}],
+                "facial_expressions": {lead.slug: "worried", friend.slug: "nervous"},
+                "actor_motions": {
+                    lead.slug: {"gaze": "look_partner", "movement": "walk_in", "cue": "sweat"},
+                    friend.slug: {"gaze": "look_left", "movement": "shiver", "cue": "question"},
+                },
                 "audio_requirements": "playful_marimba + footsteps",
-                "visual_prompt": f"{lead.name} and {friend.name} talking animatedly in {env_primary}",
+                "visual_prompt": f"{lead.name} and {friend.name} silently reacting in {env_primary}",
             },
             {
-                "duration_sec": 6.0,
+                "duration_sec": 11.6,
+                "characters": [lead.slug, friend.slug, wildcard.slug],
+                "environment": env_climax,
+                "camera_direction": "wide_establishing_tilt",
+                "actions": f"{wildcard.name} hops into frame nodding encouragingly with a bright idea",
+                "dialogue": [{"speaker": "narrator", "text": build_line, "emotion": "narrator"}],
+                "facial_expressions": {lead.slug: "curious", friend.slug: "determined", wildcard.slug: "happy"},
+                "actor_motions": {
+                    lead.slug: {"gaze": "look_right", "movement": "nod", "cue": "none"},
+                    friend.slug: {"gaze": "look_partner", "movement": "nod", "cue": "sparkle"},
+                    wildcard.slug: {"gaze": "look_left", "movement": "hop", "cue": "sparkle"},
+                },
+                "audio_requirements": "rising_adventure_strings",
+                "visual_prompt": f"{lead.name}, {friend.name}, and {wildcard.name} teaming up in {env_climax}",
+            },
+            {
+                "duration_sec": 12.0,
                 "characters": [lead.slug, friend.slug, wildcard.slug],
                 "environment": env_climax,
                 "camera_direction": "comedy_shake_punch",
-                "actions": f"{wildcard.name} leaps in with a bright idea and {twist_en}",
-                "dialogue": [{"speaker": wildcard.slug, "text": twist_line, "emotion": "amazed"}],
+                "actions": f"Team celebration leap as {twist_en}",
+                "dialogue": [{"speaker": "narrator", "text": twist_line, "emotion": "narrator"}],
                 "facial_expressions": {lead.slug: "laughing", friend.slug: "amazed", wildcard.slug: "happy"},
-                "audio_requirements": "rising_adventure_strings + triumphant_chime",
-                "visual_prompt": f"Climax celebration in {env_climax} with {lead.name}, {friend.name}, and {wildcard.name}",
+                "actor_motions": {
+                    lead.slug: {"gaze": "happy_squint", "movement": "celebrate_jump", "cue": "sparkle"},
+                    friend.slug: {"gaze": "wide", "movement": "bounce_joy", "cue": "heart"},
+                    wildcard.slug: {"gaze": "happy_squint", "movement": "celebrate_jump", "cue": "sparkle"},
+                },
+                "audio_requirements": "triumphant_chime + pop",
+                "visual_prompt": f"Climax celebration in {env_climax} with sparkles",
             },
             {
-                "duration_sec": 6.0,
-                "characters": [lead.slug, friend.slug],
+                "duration_sec": 11.6,
+                "characters": [lead.slug, friend.slug, wildcard.slug],
                 "environment": env_climax,
-                "camera_direction": "dynamic_zoom_in",
-                "actions": f"{lead.name} and {friend.name} high-five warmly and wave goodbye to the viewer",
-                "dialogue": [{"speaker": lead.slug, "text": ending_line, "emotion": "warm"}],
-                "facial_expressions": {lead.slug: "happy", friend.slug: "happy"},
+                "camera_direction": "close_up_reaction",
+                "actions": f"{lead.name}, {friend.name} and {wildcard.name} hug, nod warmly and wave goodbye",
+                "dialogue": [{"speaker": "narrator", "text": ending_line, "emotion": "narrator"}],
+                "facial_expressions": {lead.slug: "warm", friend.slug: "happy", wildcard.slug: "warm"},
+                "actor_motions": {
+                    lead.slug: {"gaze": "happy_squint", "movement": "nod", "cue": "heart"},
+                    friend.slug: {"gaze": "happy_squint", "movement": "hop", "cue": "heart"},
+                    wildcard.slug: {"gaze": "look_partner", "movement": "gentle_sway", "cue": "sparkle"},
+                },
                 "audio_requirements": "warm_piano_outro + chime",
                 "visual_prompt": f"Heartwarming ending with {lead.name} and {friend.name} waving happily",
             },
@@ -488,8 +701,11 @@ Generate 6 scenes totaling 45-52 seconds: Hook, Intro, Conflict, Escalation, Twi
             "title_hi": title_hi,
             "theme": f"{category.replace('_', ' ').title()}: teamwork and kindness",
             "opening_hook": hook_line,
-            "dialogue_style": "witty_expressive",
-            "series_name": "Sunbeam Grove Tales",
+            "moral_hi": moral_hi,
+            "key_scene_index": 4,
+            "narration_mode": "single_narrator_silent_animals",
+            "dialogue_style": "single_hindi_narrator",
+            "series_name": series_name,
             "scenes": scenes,
         }
 

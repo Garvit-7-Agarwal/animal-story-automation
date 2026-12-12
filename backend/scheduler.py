@@ -48,38 +48,55 @@ class AutomationScheduler:
             self.scheduler.start()
         self._recover_interrupted_jobs()
         if settings.SCHEDULER_ENABLED:
-            self.schedule_daily(settings.PUBLISH_TIME_IST)
+            self.schedule_multi_daily(settings.publish_times_list)
 
     def shutdown(self) -> None:
         if self.scheduler.running:
             self.scheduler.shutdown(wait=False)
 
-    def schedule_daily(self, time_hhmm: str = "19:00") -> None:
-        hour, minute = [int(x) for x in time_hhmm.split(":")]
-        trigger = CronTrigger(hour=hour, minute=minute, timezone=settings.TIMEZONE)
-        self.scheduler.add_job(
-            run_daily_pipeline_job,
-            trigger=trigger,
-            id=DAILY_JOB_ID,
-            replace_existing=True,
-            misfire_grace_time=3600,
-            coalesce=True,
-        )
+    def _clear_daily_jobs(self) -> None:
+        for job in list(self.scheduler.get_jobs()):
+            if job.id == DAILY_JOB_ID or job.id.startswith("daily_slot_"):
+                try:
+                    self.scheduler.remove_job(job.id)
+                except Exception:
+                    pass
+
+    def schedule_multi_daily(self, times_list: list[str] | None = None) -> None:
+        """Schedule 1 to 5 daily Shorts slots in IST timezone."""
+        self._clear_daily_jobs()
+        slots = times_list or settings.publish_times_list
+        for idx, time_hhmm in enumerate(slots[:5]):
+            hour, minute = [int(x) for x in time_hhmm.strip().split(":")]
+            trigger = CronTrigger(hour=hour, minute=minute, timezone=settings.TIMEZONE)
+            job_id = DAILY_JOB_ID if idx == 0 else f"daily_slot_{idx}"
+            self.scheduler.add_job(
+                run_daily_pipeline_job,
+                trigger=trigger,
+                id=job_id,
+                replace_existing=True,
+                misfire_grace_time=3600,
+                coalesce=True,
+            )
         self._is_paused = False
-        logger.info("Scheduled daily pipeline at %s (%s)", time_hhmm, settings.TIMEZONE)
+        logger.info("Scheduled %d daily Shorts slots (%s): %s", len(slots[:5]), settings.TIMEZONE, slots[:5])
+
+    def schedule_daily(self, time_hhmm: str = "19:00") -> None:
+        self.schedule_multi_daily([time_hhmm])
 
     def pause(self) -> None:
-        job = self.scheduler.get_job(DAILY_JOB_ID)
-        if job:
-            job.pause()
+        for job in self.scheduler.get_jobs():
+            if job.id == DAILY_JOB_ID or job.id.startswith("daily_slot_"):
+                job.pause()
         self._is_paused = True
 
     def resume(self) -> None:
-        job = self.scheduler.get_job(DAILY_JOB_ID)
-        if job:
-            job.resume()
+        jobs = [j for j in self.scheduler.get_jobs() if j.id == DAILY_JOB_ID or j.id.startswith("daily_slot_")]
+        if jobs:
+            for job in jobs:
+                job.resume()
         else:
-            self.schedule_daily(settings.PUBLISH_TIME_IST)
+            self.schedule_multi_daily(settings.publish_times_list)
         self._is_paused = False
 
     def trigger_now(self, language: Optional[str] = None, category: Optional[str] = None) -> str:
@@ -93,12 +110,21 @@ class AutomationScheduler:
         return job_uid
 
     def get_status(self) -> Dict[str, Any]:
-        job = self.scheduler.get_job(DAILY_JOB_ID)
-        next_run = job.next_run_time.isoformat() if (job and job.next_run_time) else None
+        slot_jobs = [
+            j for j in self.scheduler.get_jobs()
+            if j.id == DAILY_JOB_ID or j.id.startswith("daily_slot_")
+        ]
+        next_times = sorted(
+            [j.next_run_time.isoformat() for j in slot_jobs if j.next_run_time]
+        )
+        next_run = next_times[0] if next_times else None
         return {
             "scheduler_running": self.scheduler.running,
             "paused": self._is_paused,
             "publish_time_ist": settings.PUBLISH_TIME_IST,
+            "shorts_per_day": settings.SHORTS_PER_DAY,
+            "publish_times_ist": settings.PUBLISH_TIMES_IST,
+            "active_slots": len(slot_jobs),
             "timezone": settings.TIMEZONE,
             "upload_mode": settings.UPLOAD_MODE,
             "default_language": settings.DEFAULT_LANGUAGE,
@@ -185,24 +211,25 @@ def _execute_pipeline_steps(
         rec_engine = RecommendationEngine(db)
         rec_engine.update_preferences_from_analytics()
 
-        # 4. Select story plan
+        # 4. Select next connected episode (Part 1..10) or start a fresh 10-part series
         _set_step("select_topic")
         plan = rec_engine.recommend_next_story_plan()
-        chosen_cat = category or plan["category"]
+        chosen_cat = category or ("funny_animal" if plan["category"] not in ("funny_animal", "emotional_friendship") else plan["category"])
         chosen_lang = language or plan["language"]
 
-        # 5-6. Generate original story & scenes
+        # 5-6. Pick next episode from active 10-part series (or create new 10-part series)
         _set_step("generate_story")
-        story = StoryEngine(db).generate_story(
+        story = StoryEngine(db).get_next_episode_to_produce(
             category=chosen_cat,
-            character_slugs=plan["character_slugs"],
             language=chosen_lang,
-            hook_style=plan["hook_style"],
         )
         _set_step("render_scenes", story_id=story.id)
 
-        # 7-8. Render visual assets, voices & scene clips
-        provider = VideoGenerator(db).render_story_scenes(story)
+        # 7-8. Render visual assets, single Hindi narrator & silent expressive animals
+        provider = VideoGenerator(db).render_story_scenes(
+            story,
+            progress_callback=lambda step: _set_step(step, story_id=story.id),
+        )
 
         # 9. Assemble final vertical video with FFmpeg
         _set_step("assemble_video", story_id=story.id)

@@ -431,3 +431,67 @@ def test_simple_script_generation_and_manual_render_endpoints():
             assert render_job_status.json()["story_id"] == hi_story.id
     finally:
         db.close()
+
+
+def test_10_part_hindi_series_and_5_daily_slots():
+    import json
+    db = SessionLocal()
+    try:
+        engine = StoryEngine(db)
+        series = engine.generate_series(category="emotional_friendship", language="hi", total_parts=10)
+        assert series.total_parts == 10
+        episodes = sorted(series.episodes, key=lambda x: x.part_number)
+        assert len(episodes) == 10
+
+        # Verify continuity from Part 1 -> Part 10, single Hindi narrator, silent animals, ~58s target, and moral in Part 10
+        assert [ep.part_number for ep in episodes] == list(range(1, 11))
+        assert episodes[0].previous_ending_state == ""
+        for idx in range(1, 10):
+            assert episodes[idx].previous_ending_state
+            assert episodes[idx].narration_mode == "single_narrator_silent_animals"
+            assert 48.0 <= episodes[idx].target_duration_sec <= 62.0
+            first_scene = sorted(episodes[idx].scenes, key=lambda s: s.scene_index)[0]
+            dialogue = json.loads(first_scene.dialogue_json)
+            assert dialogue[0]["speaker"] == "narrator"
+            motions = json.loads(first_scene.actor_motions_json)
+            assert isinstance(motions, dict) and len(motions) >= 1
+        assert "सीख:" in episodes[-1].moral_hi
+
+        # Render Part 1 with shortened scene durations for fast test verification & check scene-frame thumbnail
+        part1 = episodes[0]
+        for sc in part1.scenes:
+            sc.duration_sec = 4.0
+            sc.dialogue_json = json.dumps([{"speaker": "narrator", "text": "छोटी सी टेस्ट लाइन।", "emotion": "narrator"}], ensure_ascii=False)
+        db.commit()
+
+        VideoGenerator(db).render_story_scenes(part1)
+        video = VideoEditor(db).assemble_video(part1)
+        ThumbnailGenerator(db).generate_thumbnail_and_seo(part1, video)
+        qa = QualityChecker(db).check_video(video)
+
+        assert qa["passed"] is True
+        assert qa["is_vertical_9_16"] is True
+        assert Path(video.key_scene_frame_path).exists()
+        assert Path(video.thumbnail_path).exists()
+        assert "Part 1" in video.title
+
+        # Verify series & 5 Shorts/day API endpoints
+        with TestClient(app) as client:
+            sr_resp = client.get("/api/series")
+            assert sr_resp.status_code == 200
+            assert any(s["id"] == series.id for s in sr_resp.json()["series"])
+
+            cfg_resp = client.post(
+                "/api/automation/config",
+                json={
+                    "shorts_per_day": 5,
+                    "publish_times_ist": "08:00,11:30,15:00,18:30,21:30",
+                    "default_language": "hi",
+                },
+            )
+            assert cfg_resp.status_code == 200
+            cfg_data = cfg_resp.json()
+            assert cfg_data["shorts_per_day"] == 5
+            assert cfg_data["active_slots"] == 5
+    finally:
+        db.close()

@@ -1,0 +1,53 @@
+name: Daily 5 Hindi Animal Shorts Pipeline
+
+on:
+  workflow_dispatch:
+  schedule:
+    # 5 daily slots in IST (UTC+5:30): 08:00, 11:30, 15:00, 18:30, 21:30 IST
+    - cron: "30 2 * * *"
+    - cron: "0 6 * * *"
+    - cron: "30 9 * * *"
+    - cron: "0 13 * * *"
+    - cron: "0 16 * * *"
+
+jobs:
+  trigger-short-production:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check secrets configured
+        id: check
+        env:
+          STUDIO_URL: ${{ secrets.STUDIO_URL }}
+          STUDIO_USERNAME: ${{ secrets.STUDIO_USERNAME }}
+          STUDIO_PASSWORD: ${{ secrets.STUDIO_PASSWORD }}
+        run: |
+          if [ -z "$STUDIO_URL" ] || [ -z "$STUDIO_USERNAME" ] || [ -z "$STUDIO_PASSWORD" ]; then
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "Add STUDIO_URL, STUDIO_USERNAME, and STUDIO_PASSWORD repository secrets to enable auto-trigger."
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Wake Render & trigger next episode (Part 1..10)
+        if: steps.check.outputs.enabled == 'true'
+        env:
+          STUDIO_URL: ${{ secrets.STUDIO_URL }}
+          STUDIO_USERNAME: ${{ secrets.STUDIO_USERNAME }}
+          STUDIO_PASSWORD: ${{ secrets.STUDIO_PASSWORD }}
+        run: |
+          # Wake up Render free tier instance (wait up to 90s)
+          for i in $(seq 1 18); do
+            if curl -fsS "${STUDIO_URL%/}/api/health" >/dev/null 2>&1; then
+              echo "Studio is awake."
+              break
+            fi
+            sleep 5
+          done
+
+          TOKEN=$(curl -fsS -X POST "${STUDIO_URL%/}/api/auth/login" \
+            -H "Content-Type: application/json" \
+            -d "{\"username\":\"${STUDIO_USERNAME}\",\"password\":\"${STUDIO_PASSWORD}\"}" \
+            | python3 -c "import sys, json; print(json.load(sys.stdin)['access_token'])")
+
+          curl -fsS -X POST "${STUDIO_URL%/}/api/automation/run-now?language=hi" \
+            -H "Authorization: Bearer ${TOKEN}"

@@ -95,31 +95,52 @@ class VideoGenerator:
             dialogue_lines = json.loads(scene.dialogue_json or "[]")
             char_slugs = json.loads(scene.characters_json or "[]")
             expressions = json.loads(scene.facial_expressions_json or "{}")
+            actor_motions = json.loads(getattr(scene, "actor_motions_json", "{}") or "{}")
             scene_chars = [char_map[s] for s in char_slugs if s in char_map]
             if not scene_chars and char_map:
                 scene_chars = [next(iter(char_map.values()))]
 
-            # 1. Generate character voice WAV
+            narration_mode = getattr(story, "narration_mode", "single_narrator_silent_animals") or "single_narrator_silent_animals"
+
+            # 1. Generate single consistent narrator (or character) voice WAV
             audio_path = settings.generated_dir / "audio" / f"story_{story.id}_scene_{scene.scene_index}.wav"
             if dialogue_lines:
                 line = dialogue_lines[0]
-                speaker = char_map.get(line.get("speaker", ""), scene_chars[0])
+                is_narrator = (narration_mode == "single_narrator_silent_animals") or (line.get("speaker") == "narrator")
+                if is_narrator:
+                    voice_profile = VoiceGenerator.NARRATOR_VOICE_PROFILE
+                else:
+                    speaker = char_map.get(line.get("speaker", ""), scene_chars[0])
+                    voice_profile = speaker.get("voice_profile", {})
                 self.voice_gen.synthesize_line(
                     text=line["text"],
                     out_wav_path=audio_path,
-                    voice_profile=speaker.get("voice_profile", {}),
+                    voice_profile=voice_profile,
                     language=story.language,
                 )
                 wav_dur = get_wav_duration(audio_path)
-                # Ensure scene duration comfortably fits spoken dialogue
-                scene.duration_sec = max(float(scene.duration_sec), round(wav_dur + 0.8, 2))
+                # Ensure scene comfortably holds spoken narration while targeting ~55-60s episode total
+                target_dur = round(wav_dur + 0.35, 2)
+                scene.duration_sec = min(12.2, max(float(scene.duration_sec), target_dur))
             else:
                 audio_path = Path("")
 
             # 2. Generate or load scene background
             bg_path = self.image_gen.get_or_create_background(scene.environment, scene.visual_prompt)
 
-            # 3. Render animated video clip
+            # 3. Capture clean key-scene frame if this scene is the thumbnail hero scene
+            key_idx = int(getattr(story, "key_scene_index", 3) or 3)
+            capture_path: Path | None = None
+            if scene.scene_index == key_idx:
+                capture_path = settings.generated_dir / "thumbnails" / f"story_{story.id}_scene_frame.jpg"
+
+            part_badge = (
+                f"Part {story.part_number}/{story.total_parts}"
+                if getattr(story, "total_parts", 1) > 1
+                else ("कहानीकार" if story.language == "hi" else "NARRATOR")
+            )
+
+            # 4. Render animated video clip
             clip_path = settings.generated_dir / "scenes" / f"story_{story.id}_scene_{scene.scene_index}.mp4"
 
             rendered_with_blender = False
@@ -151,6 +172,10 @@ class VideoGenerator:
                     facial_expressions=expressions,
                     audio_wav_path=audio_path if audio_path and audio_path.exists() else None,
                     fps=settings.VIDEO_FPS,
+                    actor_motions=actor_motions,
+                    narration_mode=narration_mode,
+                    part_badge=part_badge,
+                    capture_key_frame_path=capture_path,
                 )
                 self.cost_manager.record_usage("procedural_2d_canvas", "render_scene", 1)
 

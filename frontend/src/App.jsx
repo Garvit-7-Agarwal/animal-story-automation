@@ -120,6 +120,7 @@ export default function App() {
 
   const [overview, setOverview] = useState(null);
   const [storiesData, setStoriesData] = useState({ categories: [], stories: [] });
+  const [seriesData, setSeriesData] = useState({ series: [] });
   const [charsData, setCharsData] = useState({ characters: [], relationships: [] });
   const [videosData, setVideosData] = useState({ videos: [] });
   const [audienceData, setAudienceData] = useState(null);
@@ -128,8 +129,10 @@ export default function App() {
   const [historyData, setHistoryData] = useState({ stories: [], videos: [], jobs: [] });
 
   const [genCat, setGenCat] = useState('funny_animal');
-  const [genLang, setGenLang] = useState('en');
-  const [publishTime, setPublishTime] = useState('19:00');
+  const [genLang, setGenLang] = useState('hi');
+  const [publishTime, setPublishTime] = useState('08:00');
+  const [shortsPerDay, setShortsPerDay] = useState(5);
+  const [publishTimesIst, setPublishTimesIst] = useState('08:00,11:30,15:00,18:30,21:30');
   const [uploadMode, setUploadMode] = useState('manual_approval');
 
   const notify = (msg) => {
@@ -146,9 +149,10 @@ export default function App() {
 
   const loadAll = async () => {
     try {
-      const [ov, st, ch, vd, au, at, cs, hs] = await Promise.all([
+      const [ov, st, sr, ch, vd, au, at, cs, hs] = await Promise.all([
         api('/api/overview', {}, handleAuthFailure),
         api('/api/stories', {}, handleAuthFailure),
+        api('/api/series', {}, handleAuthFailure),
         api('/api/characters', {}, handleAuthFailure),
         api('/api/videos', {}, handleAuthFailure),
         api('/api/audience/intelligence', {}, handleAuthFailure),
@@ -158,6 +162,7 @@ export default function App() {
       ]);
       setOverview(ov);
       setStoriesData(st);
+      setSeriesData(sr || { series: [] });
       setCharsData(ch);
       setVideosData(vd);
       setAudienceData(au);
@@ -165,6 +170,8 @@ export default function App() {
       setCostsData(cs);
       setHistoryData(hs);
       if (at?.scheduler?.publish_time_ist) setPublishTime(at.scheduler.publish_time_ist);
+      if (at?.scheduler?.shorts_per_day) setShortsPerDay(at.scheduler.shorts_per_day);
+      if (at?.scheduler?.publish_times_ist) setPublishTimesIst(at.scheduler.publish_times_ist);
       if (at?.scheduler?.upload_mode) setUploadMode(at.scheduler.upload_mode);
     } catch (err) {
       if (err.message && (err.message.includes('Missing Bearer') || err.message.includes('expired') || err.message.includes('Unauthorized'))) {
@@ -353,7 +360,7 @@ export default function App() {
     setLoading(true);
     setActiveJob({
       taskName: 'Story Video Render',
-      label: 'Starting story video rendering...',
+      label: 'Starting 60s narrator + silent animal video rendering...',
     });
     try {
       const res = await api(`/api/stories/${storyId}/render-video`, { method: 'POST' });
@@ -368,6 +375,62 @@ export default function App() {
     } catch (err) {
       setActiveJob(null);
       notify(`Video render failed: ${err.message}`);
+      setLoading(false);
+    }
+  };
+
+  const handleGenerateSeries = async (renderPartOne = false) => {
+    setLoading(true);
+    if (renderPartOne) {
+      setActiveJob({
+        taskName: '10-Part Hindi Series (Part 1/10)',
+        label: 'Creating 10 connected episodes and starting Part 1 render...',
+      });
+    }
+    try {
+      const res = await api('/api/series/generate', {
+        method: 'POST',
+        body: JSON.stringify({
+          category: genCat,
+          language: genLang,
+          total_parts: 10,
+          render_part_one: renderPartOne,
+        }),
+      });
+      if (renderPartOne && res.job_uid) {
+        pollJobUntilDone(res.job_uid, '10-Part Series (Part 1/10)');
+      } else {
+        notify(`Created 10-part series: "${res.series?.title_hi || res.series?.title}"!`);
+        await loadAll();
+        setLoading(false);
+      }
+    } catch (err) {
+      setActiveJob(null);
+      notify(`Series creation failed: ${err.message}`);
+      setLoading(false);
+    }
+  };
+
+  const handleRenderNextSeriesPart = async () => {
+    setLoading(true);
+    setActiveJob({
+      taskName: 'Next Series Episode (~60s)',
+      label: 'Preparing next connected Part in series (Hindi narrator + silent expressive animals)...',
+    });
+    try {
+      const res = await api(`/api/series/render-next?category=${encodeURIComponent(genCat)}&language=${encodeURIComponent(genLang)}`, {
+        method: 'POST',
+      });
+      if (res.job_uid) {
+        pollJobUntilDone(res.job_uid, `Part ${res.part_number || '?'}/${res.total_parts || 10}`);
+      } else {
+        setActiveJob(null);
+        await loadAll();
+        setLoading(false);
+      }
+    } catch (err) {
+      setActiveJob(null);
+      notify(`Failed: ${err.message}`);
       setLoading(false);
     }
   };
@@ -420,11 +483,13 @@ export default function App() {
         method: 'POST',
         body: JSON.stringify({
           publish_time_ist: publishTime,
+          shorts_per_day: Number(shortsPerDay) || 5,
+          publish_times_ist: publishTimesIst,
           upload_mode: uploadMode,
           default_language: genLang,
         }),
       });
-      notify('Automation settings updated.');
+      notify(`Automation updated: ${shortsPerDay} Shorts/day (${publishTimesIst} IST).`);
       await loadAll();
     } catch (err) {
       notify(err.message);
@@ -551,10 +616,10 @@ export default function App() {
             </button>
             <button
               className="btn btn-primary"
-              onClick={handleGenerateFullShortNow}
+              onClick={handleRenderNextSeriesPart}
               disabled={loading}
             >
-              <Sparkles size={15} /> {loading ? 'Rendering Short...' : 'Generate Full Short Now'}
+              <Sparkles size={15} /> {loading ? 'Rendering Short...' : 'Generate Next Part (~60s)'}
             </button>
           </div>
         </div>
@@ -681,35 +746,109 @@ export default function App() {
 
         {tab === 'story' && (
           <>
-            <div className="card" style={{ marginBottom: 20 }}>
-              <h3><Sparkles size={18} /> Generate New Story</h3>
+            <div className="card" style={{ marginBottom: 20, border: '1px solid rgba(16, 185, 129, 0.35)' }}>
+              <h3><Sparkles size={18} /> 10-Part Hindi Animal Story Series Builder (~60s Shorts)</h3>
               <p style={{ fontSize: '0.84rem', color: 'var(--muted)', marginBottom: 12 }}>
-                Select a theme and language. Scripts use simple child-friendly English or pure easy Hindi (सरल हिन्दी) with Momo and friends.
+                Creates 10 connected vertical Shorts with different animals, one consistent Hindi narrator (animals act silently via eyes, expressions & movement), Part 1–10 continuity, and a clear सीख at Part 10 — ₹0 extra credits.
               </p>
               <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}>
                 <select value={genCat} onChange={(e) => setGenCat(e.target.value)}>
-                  {(storiesData.categories || []).map((c) => (
-                    <option key={c} value={c}>
-                      {c.replace(/_/g, ' ')}
-                    </option>
-                  ))}
+                  <option value="funny_animal">Funny Animal (मज़ेदार कहानी)</option>
+                  <option value="emotional_friendship">Emotional Friendship (भावनात्मक कहानी)</option>
+                  {(storiesData.categories || [])
+                    .filter((c) => c !== 'funny_animal' && c !== 'emotional_friendship')
+                    .map((c) => (
+                      <option key={c} value={c}>
+                        {c.replace(/_/g, ' ')}
+                      </option>
+                    ))}
                 </select>
                 <select value={genLang} onChange={(e) => setGenLang(e.target.value)}>
-                  <option value="en">English (Simple & Easy)</option>
-                  <option value="hi">Hindi (सरल और आसान हिन्दी)</option>
+                  <option value="hi">Hindi Narrator (सरल हिन्दी)</option>
+                  <option value="en">English Narrator (Simple)</option>
                 </select>
-                <button className="btn" onClick={() => handleGenerateStory(false)} disabled={loading}>
-                  Generate Script Only
+                <button className="btn" onClick={() => handleGenerateSeries(false)} disabled={loading}>
+                  Create 10-Part Series Scripts
                 </button>
                 <button
                   className="btn btn-primary"
-                  onClick={handleGenerateFullShortNow}
+                  onClick={() => handleGenerateSeries(true)}
                   disabled={loading}
                 >
-                  <Sparkles size={14} /> {loading ? 'Rendering...' : 'Generate Script + Full Video'}
+                  <Sparkles size={14} /> {loading ? 'Rendering...' : 'Create 10-Part Series + Render Part 1'}
+                </button>
+                <button className="btn" onClick={handleRenderNextSeriesPart} disabled={loading}>
+                  <Film size={14} /> Render Next Pending Part
                 </button>
               </div>
             </div>
+
+            {(seriesData.series || []).length > 0 && (
+              <div className="card" style={{ marginBottom: 20 }}>
+                <h3>📚 Active 10-Part Story Series ({seriesData.series.length})</h3>
+                {seriesData.series.map((sr) => (
+                  <div
+                    key={sr.id}
+                    style={{
+                      borderTop: '1px solid var(--border)',
+                      paddingTop: 14,
+                      marginTop: 14,
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                      <div>
+                        <strong>{sr.title_hi || sr.title}</strong>
+                        <div style={{ fontSize: '0.82rem', color: 'var(--muted)', marginTop: 2 }}>
+                          Animals: {(sr.characters || []).join(', ')} • Rendered: {sr.rendered_parts}/{sr.total_parts} Parts
+                        </div>
+                      </div>
+                      <span className="badge badge-green">{sr.category}</span>
+                    </div>
+                    {sr.moral_hi && (
+                      <p style={{ fontSize: '0.83rem', color: 'var(--accent)', margin: '8px 0' }}>
+                        {sr.moral_hi}
+                      </p>
+                    )}
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(230px, 1fr))', gap: 8, marginTop: 10 }}>
+                      {(sr.episodes || []).map((ep) => (
+                        <div
+                          key={ep.id}
+                          style={{
+                            background: 'var(--panel-alt)',
+                            padding: 10,
+                            borderRadius: 8,
+                            fontSize: '0.8rem',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            justifyContent: 'space-between',
+                            gap: 6,
+                          }}
+                        >
+                          <div>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                              <strong>Part {ep.part_number}/10</strong>
+                              <span className="badge badge-blue">{ep.status}</span>
+                            </div>
+                            <div style={{ marginTop: 4, fontWeight: 600 }}>{ep.title_hi || ep.title}</div>
+                            <div style={{ color: 'var(--muted)', marginTop: 4, fontSize: '0.75rem' }}>
+                              {(ep.ending_state || '').slice(0, 72)}...
+                            </div>
+                          </div>
+                          <button
+                            className="btn btn-primary"
+                            style={{ fontSize: '0.75rem', padding: '5px 10px', width: '100%' }}
+                            onClick={() => handleRenderStoryVideo(ep.id)}
+                            disabled={loading}
+                          >
+                            <Film size={12} /> Render Part {ep.part_number}
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
 
             <div className="card" style={{ marginBottom: 20 }}>
               <h3>🐒 Permanent Animal Character Universe ({charsData.characters.length})</h3>
@@ -795,26 +934,37 @@ export default function App() {
             <div className="card">
               <h3><Film size={18} /> Manual Video Studio & Production</h3>
               <p style={{ fontSize: '0.85rem', color: 'var(--muted)', marginBottom: 12 }}>
-                Pick a category and language, then click <strong>Generate & Render Short</strong> to create an animated Short immediately, or upload finished videos to your connected YouTube channel.
+                Produce connected ~60s 10-Part Hindi Animal Shorts (one narrator, silent expressive animals, episode scene thumbnails) or single Shorts, then upload directly to YouTube.
               </p>
               <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}>
                 <select value={genCat} onChange={(e) => setGenCat(e.target.value)}>
-                  {(storiesData.categories || []).map((c) => (
-                    <option key={c} value={c}>
-                      {c.replace(/_/g, ' ')}
-                    </option>
-                  ))}
+                  <option value="funny_animal">Funny Animal (मज़ेदार)</option>
+                  <option value="emotional_friendship">Emotional (भावनात्मक)</option>
+                  {(storiesData.categories || [])
+                    .filter((c) => c !== 'funny_animal' && c !== 'emotional_friendship')
+                    .map((c) => (
+                      <option key={c} value={c}>
+                        {c.replace(/_/g, ' ')}
+                      </option>
+                    ))}
                 </select>
                 <select value={genLang} onChange={(e) => setGenLang(e.target.value)}>
-                  <option value="en">English (Simple & Easy)</option>
-                  <option value="hi">Hindi (सरल और आसान हिन्दी)</option>
+                  <option value="hi">Hindi Narrator (सरल हिन्दी)</option>
+                  <option value="en">English Narrator (Simple)</option>
                 </select>
                 <button
                   className="btn btn-primary"
+                  onClick={handleRenderNextSeriesPart}
+                  disabled={loading}
+                >
+                  <Sparkles size={14} /> {loading ? 'Rendering Short...' : 'Render Next Series Part (Part 1–10)'}
+                </button>
+                <button
+                  className="btn"
                   onClick={handleGenerateFullShortNow}
                   disabled={loading}
                 >
-                  <Sparkles size={14} /> {loading ? 'Rendering Short...' : 'Generate & Render Short Now'}
+                  <Film size={14} /> Generate Standalone Short
                 </button>
               </div>
             </div>
@@ -856,8 +1006,15 @@ export default function App() {
                 <div className="card" key={v.id}>
                   <div className="page-header" style={{ marginBottom: 12 }}>
                     <div>
-                      <h3>{v.title}</h3>
-                      <div style={{ fontSize: '0.82rem', color: 'var(--muted)' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        {v.total_parts > 1 && (
+                          <span className="badge badge-amber">
+                            Part {v.part_number}/{v.total_parts}
+                          </span>
+                        )}
+                        <h3 style={{ margin: 0 }}>{v.title}</h3>
+                      </div>
+                      <div style={{ fontSize: '0.82rem', color: 'var(--muted)', marginTop: 4 }}>
                         {v.width}×{v.height} • {v.fps} FPS • {v.duration_sec}s • {v.file_size_mb} MB •{' '}
                         {v.provider_used}
                       </div>
@@ -1036,14 +1193,23 @@ export default function App() {
         {tab === 'automation' && autoData && (
           <div className="grid-2">
             <div className="card">
-              <h3><Clock size={18} /> Daily Scheduler Configuration</h3>
+              <h3><Clock size={18} /> Daily Scheduler Configuration (5 Shorts / Day)</h3>
               <div style={{ display: 'grid', gap: 12 }}>
                 <label>
-                  <div style={{ fontSize: '0.8rem', color: 'var(--muted)' }}>Publish Time (IST)</div>
+                  <div style={{ fontSize: '0.8rem', color: 'var(--muted)' }}>Shorts Per Day Goal (1–5)</div>
+                  <select value={shortsPerDay} onChange={(e) => setShortsPerDay(Number(e.target.value))}>
+                    <option value={1}>1 Short / day</option>
+                    <option value={3}>3 Shorts / day</option>
+                    <option value={5}>5 Shorts / day (Recommended Goal)</option>
+                  </select>
+                </label>
+                <label>
+                  <div style={{ fontSize: '0.8rem', color: 'var(--muted)' }}>5 Daily Publish Slots (IST comma-separated)</div>
                   <input
-                    type="time"
-                    value={publishTime}
-                    onChange={(e) => setPublishTime(e.target.value)}
+                    type="text"
+                    value={publishTimesIst}
+                    onChange={(e) => setPublishTimesIst(e.target.value)}
+                    placeholder="08:00,11:30,15:00,18:30,21:30"
                   />
                 </label>
                 <label>
@@ -1054,6 +1220,9 @@ export default function App() {
                     <option value="auto_public">Fully Automatic Public Publishing</option>
                   </select>
                 </label>
+                <div style={{ fontSize: '0.78rem', color: 'var(--accent)' }}>
+                  YouTube Free Quota Check: {shortsPerDay} uploads/day × 1,650 = {shortsPerDay * 1650} / 10,000 daily free units • ₹0 credits used.
+                </div>
                 <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
                   <button className="btn btn-primary" onClick={handleSaveAutomation}>
                     Save Configuration

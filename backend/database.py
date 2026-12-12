@@ -17,6 +17,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     create_engine,
+    text,
 )
 from sqlalchemy.orm import DeclarativeBase, Session, relationship, sessionmaker
 
@@ -79,19 +80,47 @@ class CharacterRelationship(Base):
     character_b = relationship("Character", foreign_keys=[character_b_id])
 
 
+class StorySeries(Base):
+    __tablename__ = "story_series"
+
+    id = Column(Integer, primary_key=True, index=True)
+    series_uid = Column(String(64), unique=True, nullable=False, index=True)
+    title = Column(String(200), nullable=False)
+    title_hi = Column(String(200), default="")
+    category = Column(String(80), nullable=False, default="funny_animal", index=True)
+    theme = Column(String(200), default="")
+    moral_hi = Column(Text, default="")
+    characters_json = Column(Text, nullable=False, default="[]")
+    total_parts = Column(Integer, default=10, nullable=False)
+    design_palette_idx = Column(Integer, default=0, nullable=False)
+    language = Column(String(20), nullable=False, default="hi")
+    status = Column(String(40), default="active", nullable=False)
+    created_at = Column(DateTime, default=utcnow, nullable=False)
+
+    episodes = relationship("Story", back_populates="series", order_by="Story.part_number.asc()")
+
+
 class Story(Base):
     __tablename__ = "stories"
 
     id = Column(Integer, primary_key=True, index=True)
+    series_id = Column(Integer, ForeignKey("story_series.id"), nullable=True, index=True)
+    part_number = Column(Integer, default=1, nullable=False)
+    total_parts = Column(Integer, default=1, nullable=False)
     title = Column(String(200), nullable=False)
     title_hi = Column(String(200), default="")
     category = Column(String(80), nullable=False, index=True)
     theme = Column(String(150), nullable=False)
     opening_hook = Column(Text, nullable=False)
+    previous_ending_state = Column(Text, default="")
+    ending_state = Column(Text, default="")
+    moral_hi = Column(Text, default="")
+    key_scene_index = Column(Integer, default=3)
+    narration_mode = Column(String(40), default="single_narrator_silent_animals")
     emotional_tone = Column(String(80), nullable=False)
     dialogue_style = Column(String(80), nullable=False, default="witty_expressive")
     language = Column(String(20), nullable=False, default="en")
-    target_duration_sec = Column(Float, nullable=False, default=48.0)
+    target_duration_sec = Column(Float, nullable=False, default=58.0)
 
     characters_used_json = Column(Text, nullable=False, default="[]")
     script_json = Column(Text, nullable=False, default="{}")
@@ -103,6 +132,7 @@ class Story(Base):
     status = Column(String(40), default="scripted", nullable=False, index=True)
     created_at = Column(DateTime, default=utcnow, nullable=False)
 
+    series = relationship("StorySeries", back_populates="episodes")
     scenes = relationship("Scene", back_populates="story", cascade="all, delete-orphan")
     videos = relationship("Video", back_populates="story", cascade="all, delete-orphan")
 
@@ -113,13 +143,14 @@ class Scene(Base):
     id = Column(Integer, primary_key=True, index=True)
     story_id = Column(Integer, ForeignKey("stories.id"), nullable=False, index=True)
     scene_index = Column(Integer, nullable=False)
-    duration_sec = Column(Float, nullable=False, default=8.0)
+    duration_sec = Column(Float, nullable=False, default=11.6)
     characters_json = Column(Text, nullable=False, default="[]")
     environment = Column(String(120), nullable=False, default="sunny_jungle_clearing")
     camera_direction = Column(String(120), nullable=False, default="slow_zoom_in")
     actions = Column(Text, nullable=False, default="")
     dialogue_json = Column(Text, nullable=False, default="[]")
     facial_expressions_json = Column(Text, nullable=False, default="{}")
+    actor_motions_json = Column(Text, nullable=False, default="{}")
     audio_requirements = Column(String(200), default="upbeat_jungle_ambience")
     visual_prompt = Column(Text, nullable=False, default="")
 
@@ -138,6 +169,7 @@ class Video(Base):
     story_id = Column(Integer, ForeignKey("stories.id"), nullable=False, index=True)
     file_path = Column(String(500), nullable=False, default="")
     thumbnail_path = Column(String(500), nullable=False, default="")
+    key_scene_frame_path = Column(String(500), default="")
     duration_sec = Column(Float, default=0.0)
     width = Column(Integer, default=1080)
     height = Column(Integer, default=1920)
@@ -268,8 +300,35 @@ SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
 
 def init_db() -> None:
-    """Create all tables if they do not exist."""
+    """Create all tables and safely add new columns to existing SQLite tables."""
     Base.metadata.create_all(bind=engine)
+    migrations = {
+        "stories": [
+            ("series_id", "INTEGER"),
+            ("part_number", "INTEGER NOT NULL DEFAULT 1"),
+            ("total_parts", "INTEGER NOT NULL DEFAULT 1"),
+            ("previous_ending_state", "TEXT DEFAULT ''"),
+            ("ending_state", "TEXT DEFAULT ''"),
+            ("moral_hi", "TEXT DEFAULT ''"),
+            ("key_scene_index", "INTEGER DEFAULT 3"),
+            ("narration_mode", "VARCHAR(40) DEFAULT 'single_narrator_silent_animals'"),
+        ],
+        "scenes": [
+            ("actor_motions_json", "TEXT NOT NULL DEFAULT '{}'"),
+        ],
+        "videos": [
+            ("key_scene_frame_path", "VARCHAR(500) DEFAULT ''"),
+        ],
+    }
+    with engine.begin() as conn:
+        for table, cols in migrations.items():
+            existing = {
+                row[1]
+                for row in conn.execute(text(f"PRAGMA table_info({table})")).fetchall()
+            }
+            for col_name, col_def in cols:
+                if col_name not in existing:
+                    conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {col_name} {col_def}"))
 
 
 def get_db() -> Generator[Session, None, None]:

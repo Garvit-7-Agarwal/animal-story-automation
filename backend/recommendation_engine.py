@@ -102,24 +102,20 @@ class RecommendationEngine:
                 best_sample = sample
                 best_cat = cat
 
-        # Select characters (keep Momo prominent + top/explored partner)
+        # Select varied animals per story/series (not locked to one lead)
         all_chars = [c.slug for c in self.db.query(Character).all()]
-        others = [s for s in all_chars if s != "momo"]
-        chosen_pair = ["momo"] + (random.sample(others, k=min(2, len(others))) if others else [])
+        chosen_pair = random.sample(all_chars, k=min(3, len(all_chars))) if all_chars else []
 
         pair_arms = (
             self.db.query(PreferenceWeight)
             .filter(PreferenceWeight.dimension == "character_pair")
             .all()
         )
-        if pair_arms and random.random() < 0.7:
+        if pair_arms and random.random() < 0.55:
             best_pair = max(pair_arms, key=lambda a: random.betavariate(a.alpha, a.beta))
-            pair_slugs = best_pair.key.split("+")
-            extra = [s for s in others if s not in pair_slugs]
+            pair_slugs = [s for s in best_pair.key.split("+") if s in all_chars]
+            extra = [s for s in all_chars if s not in pair_slugs]
             chosen_pair = pair_slugs + (random.sample(extra, k=1) if extra else [])
-
-        if "momo" not in chosen_pair:
-            chosen_pair = ["momo"] + [s for s in chosen_pair if s != "momo"]
 
         return {
             "category": best_cat,

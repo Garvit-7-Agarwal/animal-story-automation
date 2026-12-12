@@ -40,19 +40,23 @@ class Settings(BaseSettings):
     )
 
     # Content & Scheduling
-    DEFAULT_LANGUAGE: str = Field(default="en")  # en | hi | bilingual
+    DEFAULT_LANGUAGE: str = Field(default="hi")  # hi | en | bilingual
     TIMEZONE: str = Field(default="Asia/Kolkata")
     PUBLISH_TIME_IST: str = Field(default="19:00")
+    SHORTS_PER_DAY: int = Field(default=5)
+    PUBLISH_TIMES_IST: str = Field(default="08:00,11:30,15:00,18:30,21:30")
     SCHEDULER_ENABLED: bool = Field(default=True)
     UPLOAD_MODE: str = Field(default="manual_approval")  # manual_approval | private_test | auto_public
     MADE_FOR_KIDS: bool = Field(default=False)
+    NARRATOR_VOICE_HI: str = Field(default="hi-IN-MadhurNeural")
+    NARRATOR_VOICE_EN: str = Field(default="en-IN-PrabhatNeural")
 
-    # Video Specifications (9:16 YouTube Shorts)
+    # Video Specifications (9:16 YouTube Shorts — ~60s episode format)
     VIDEO_WIDTH: int = Field(default=1080)
     VIDEO_HEIGHT: int = Field(default=1920)
-    VIDEO_FPS: int = Field(default=15)
-    VIDEO_MIN_DURATION: float = Field(default=20.0)
-    VIDEO_MAX_DURATION: float = Field(default=40.0)
+    VIDEO_FPS: int = Field(default=12)
+    VIDEO_MIN_DURATION: float = Field(default=48.0)
+    VIDEO_MAX_DURATION: float = Field(default=62.0)
 
     # Free Local AI Providers
     OLLAMA_BASE_URL: str = Field(default="http://localhost:11434")
@@ -98,9 +102,16 @@ class Settings(BaseSettings):
     @property
     def assets_dir(self) -> Path:
         path = BASE_DIR / "assets"
-        for sub in ("characters", "backgrounds", "music", "sound_effects"):
+        for sub in ("characters", "backgrounds", "music", "sound_effects", "fonts"):
             (path / sub).mkdir(parents=True, exist_ok=True)
         return path
+
+    @property
+    def publish_times_list(self) -> List[str]:
+        times = [t.strip() for t in self.PUBLISH_TIMES_IST.split(",") if t.strip()]
+        if not times:
+            times = [self.PUBLISH_TIME_IST]
+        return times[: max(1, self.SHORTS_PER_DAY)]
 
     @property
     def generated_dir(self) -> Path:

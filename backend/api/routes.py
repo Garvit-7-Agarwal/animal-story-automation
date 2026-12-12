@@ -23,7 +23,7 @@ from backend.audience_analyzer import AudienceAnalyzer
 from backend.character_manager import CharacterManager
 from backend.config import settings
 from backend.cost_manager import CostManager
-from backend.database import PipelineJob, Scene, Story, Video, db_session, get_db
+from backend.database import PipelineJob, Scene, Story, StorySeries, Video, db_session, get_db
 from backend.quality_checker import QualityChecker
 from backend.recommendation_engine import RecommendationEngine
 from backend.scheduler import scheduler_service
@@ -66,8 +66,18 @@ class GenerateStoryRequest(BaseModel):
     run_full_pipeline: bool = False
 
 
+class GenerateSeriesRequest(BaseModel):
+    category: Optional[str] = "funny_animal"
+    language: Optional[str] = "hi"
+    character_slugs: Optional[List[str]] = None
+    total_parts: int = 10
+    render_part_one: bool = False
+
+
 class AutomationConfigRequest(BaseModel):
     publish_time_ist: Optional[str] = None
+    shorts_per_day: Optional[int] = None
+    publish_times_ist: Optional[str] = None
     upload_mode: Optional[str] = None
     default_language: Optional[str] = None
 
@@ -177,6 +187,119 @@ def list_stories(db: Session = Depends(get_db)) -> Dict[str, Any]:
     return {
         "categories": STORY_CATEGORIES,
         "stories": [_serialize_story(s, include_scenes=True) for s in stories],
+    }
+
+
+@router.get("/series", dependencies=[Depends(require_auth)])
+def list_series(db: Session = Depends(get_db)) -> Dict[str, Any]:
+    series_list = db.query(StorySeries).order_by(StorySeries.id.desc()).limit(20).all()
+    return {"series": [_serialize_series(sr) for sr in series_list]}
+
+
+@router.post("/series/generate", dependencies=[Depends(require_auth)])
+def generate_series(req: GenerateSeriesRequest, db: Session = Depends(get_db)) -> Dict[str, Any]:
+    """Create a 10-part connected Hindi animal story series (~60s each, silent expressive animals)."""
+    try:
+        series = StoryEngine(db).generate_series(
+            category=req.category or "funny_animal",
+            character_slugs=req.character_slugs,
+            language=req.language or "hi",
+            total_parts=max(1, min(10, req.total_parts)),
+        )
+        res: Dict[str, Any] = {
+            "status": "series_created",
+            "series": _serialize_series(series),
+        }
+        if req.render_part_one and series.episodes:
+            first_ep = sorted(series.episodes, key=lambda x: x.part_number)[0]
+            active = (
+                db.query(PipelineJob)
+                .filter(
+                    PipelineJob.status == "running",
+                    PipelineJob.job_type.in_(["studio_video_generation", "daily_pipeline", "story_render"]),
+                )
+                .first()
+            )
+            if active:
+                res["job_uid"] = active.job_uid
+            else:
+                job_uid = f"render_{uuid.uuid4().hex[:10]}"
+                job = PipelineJob(
+                    job_uid=job_uid,
+                    job_type="story_render",
+                    status="running",
+                    current_step="rendering_scenes",
+                    story_id=first_ep.id,
+                )
+                db.add(job)
+                db.commit()
+                db.refresh(job)
+                thread = threading.Thread(
+                    target=_run_story_render_job,
+                    kwargs={"job_id": job.id, "story_id": first_ep.id},
+                    daemon=True,
+                )
+                thread.start()
+                res["job_uid"] = job_uid
+        return res
+    except Exception as exc:
+        logging.getLogger(__name__).exception("Series generation failed: %s", exc)
+        raise HTTPException(status_code=500, detail=f"Series generation failed: {str(exc)}")
+
+
+@router.post("/series/render-next", dependencies=[Depends(require_auth)])
+def render_next_series_part(
+    category: Optional[str] = None,
+    language: Optional[str] = "hi",
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """Find the next unrendered Part (1..10) in the active series and render it in background."""
+    active = (
+        db.query(PipelineJob)
+        .filter(
+            PipelineJob.status == "running",
+            PipelineJob.job_type.in_(["studio_video_generation", "daily_pipeline", "story_render"]),
+        )
+        .first()
+    )
+    if active:
+        return {
+            "status": "processing",
+            "job_uid": active.job_uid,
+            "story_id": active.story_id,
+            "message": "A video production job is already in progress.",
+        }
+
+    story = StoryEngine(db).get_next_episode_to_produce(
+        category=category,
+        language=language or "hi",
+    )
+    job_uid = f"part_{uuid.uuid4().hex[:10]}"
+    job = PipelineJob(
+        job_uid=job_uid,
+        job_type="story_render",
+        status="running",
+        current_step="rendering_scenes",
+        story_id=story.id,
+    )
+    db.add(job)
+    db.commit()
+    db.refresh(job)
+
+    thread = threading.Thread(
+        target=_run_story_render_job,
+        kwargs={"job_id": job.id, "story_id": story.id},
+        daemon=True,
+    )
+    thread.start()
+    return {
+        "status": "processing",
+        "job_uid": job_uid,
+        "story_id": story.id,
+        "part_number": story.part_number,
+        "total_parts": story.total_parts,
+        "series_name": story.series_name,
+        "message": f"Rendering Part {story.part_number}/{story.total_parts} ({story.series_name})...",
     }
 
 
@@ -483,9 +606,17 @@ def automation_resume() -> Dict[str, Any]:
 
 @router.post("/automation/config", dependencies=[Depends(require_auth)])
 def automation_config(cfg: AutomationConfigRequest) -> Dict[str, Any]:
-    if cfg.publish_time_ist:
+    if cfg.shorts_per_day is not None:
+        settings.SHORTS_PER_DAY = max(1, min(5, int(cfg.shorts_per_day)))
+    if cfg.publish_times_ist is not None:
+        cleaned = ",".join([t.strip() for t in cfg.publish_times_ist.split(",") if t.strip()])
+        if cleaned:
+            settings.PUBLISH_TIMES_IST = cleaned
+            settings.PUBLISH_TIME_IST = cleaned.split(",")[0]
+    elif cfg.publish_time_ist:
         settings.PUBLISH_TIME_IST = cfg.publish_time_ist
-        scheduler_service.schedule_daily(cfg.publish_time_ist)
+        settings.PUBLISH_TIMES_IST = cfg.publish_time_ist
+    scheduler_service.schedule_multi_daily(settings.publish_times_list)
     if cfg.upload_mode in ("manual_approval", "private_test", "auto_public"):
         settings.UPLOAD_MODE = cfg.upload_mode
     if cfg.default_language in ("en", "hi", "bilingual"):
@@ -609,14 +740,44 @@ def _to_media_url(file_path: str) -> str:
     return f"/media/generated/{p.name}"
 
 
+def _serialize_series(sr: StorySeries) -> Dict[str, Any]:
+    episodes = sorted(sr.episodes, key=lambda x: x.part_number)
+    rendered_count = sum(1 for ep in episodes if ep.status in ("rendered", "qa_passed", "uploaded"))
+    return {
+        "id": sr.id,
+        "series_uid": sr.series_uid,
+        "title": sr.title,
+        "title_hi": sr.title_hi,
+        "category": sr.category,
+        "theme": sr.theme,
+        "moral_hi": sr.moral_hi,
+        "characters": json.loads(sr.characters_json or "[]"),
+        "total_parts": sr.total_parts,
+        "rendered_parts": rendered_count,
+        "design_palette_idx": sr.design_palette_idx,
+        "language": sr.language,
+        "status": sr.status,
+        "created_at": sr.created_at.isoformat() if sr.created_at else None,
+        "episodes": [_serialize_story(ep) for ep in episodes],
+    }
+
+
 def _serialize_story(s: Story, include_scenes: bool = False) -> Dict[str, Any]:
     data: Dict[str, Any] = {
         "id": s.id,
+        "series_id": s.series_id,
+        "part_number": getattr(s, "part_number", 1) or 1,
+        "total_parts": getattr(s, "total_parts", 1) or 1,
         "title": s.title,
         "title_hi": s.title_hi,
         "category": s.category,
         "theme": s.theme,
         "opening_hook": s.opening_hook,
+        "previous_ending_state": getattr(s, "previous_ending_state", "") or "",
+        "ending_state": getattr(s, "ending_state", "") or "",
+        "moral_hi": getattr(s, "moral_hi", "") or "",
+        "key_scene_index": getattr(s, "key_scene_index", 3) or 3,
+        "narration_mode": getattr(s, "narration_mode", "single_narrator_silent_animals") or "single_narrator_silent_animals",
         "emotional_tone": s.emotional_tone,
         "language": s.language,
         "target_duration_sec": s.target_duration_sec,
@@ -665,6 +826,10 @@ def _serialize_video(v: Video, include_scenes: bool = False) -> Dict[str, Any]:
         "qa_report": json.loads(v.qa_report_json or "{}"),
         "video_url": _to_media_url(v.file_path),
         "thumbnail_url": _to_media_url(v.thumbnail_path),
+        "key_scene_frame_url": _to_media_url(getattr(v, "key_scene_frame_path", "") or ""),
+        "part_number": getattr(v.story, "part_number", 1) if v.story else 1,
+        "total_parts": getattr(v.story, "total_parts", 1) if v.story else 1,
+        "series_name": v.story.series_name if v.story else "",
         "youtube_video_id": v.youtube_video_id,
         "youtube_url": v.youtube_url,
         "upload_mode": v.upload_mode,
