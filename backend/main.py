@@ -15,6 +15,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from backend.api.routes import router
+from backend.hindi_series import series_router
 from backend.mouse.studio import router as mouse_router
 from backend.character_manager import CharacterManager
 from backend.config import settings
@@ -84,6 +85,7 @@ async def global_exception_handler(request: Request, exc: Exception):
 
 
 app.include_router(router)
+app.include_router(series_router)
 app.include_router(mouse_router)
 
 # Serve generated videos, thumbnails, scenes, audio, and character reference images
@@ -111,6 +113,8 @@ async def serve_spa(full_path: str):
     # SPA index fallback
     index_file = frontend_dist / "index.html"
     if index_file.is_file():
-        return FileResponse(str(index_file))
+        from fastapi.responses import HTMLResponse
+        html = index_file.read_text(encoding="utf-8")
+        return HTMLResponse(html.replace("</body>", '<script defer src="/hindi-studio.js"></script></body>'))
 
     return JSONResponse(status_code=404, content={"detail": "Frontend build not found. Run 'npm run build' in frontend/"})
