@@ -17,7 +17,9 @@ import numpy as np
 from backend.mouse.art import W, H, frame
 from backend.voice_generator import get_ffmpeg_exe
 
-FPS, RATE = 24, 24000
+ON_RENDER = os.environ.get("RENDER", "").lower() == "true"
+FPS, RATE = (15 if ON_RENDER else 24), 24000
+WIDTH, HEIGHT = (720, 1280) if ON_RENDER else (1080, 1920)
 
 
 def speech(text, lang, target):
@@ -89,8 +91,8 @@ def render(ep, destination: Path, progress=lambda stage:None):
         output=work/"episode.mp4"
         cmd=[get_ffmpeg_exe(),"-hide_banner","-loglevel","error","-y","-f","rawvideo","-pixel_format","rgb24",
              "-video_size",f"{W}x{H}","-framerate",str(FPS),"-i","pipe:0","-i",str(audio),
-             "-vf","scale=1080:1920:flags=bicubic","-filter_threads","1","-c:v","libx264","-threads","2",
-             "-preset","veryfast","-crf","21","-pix_fmt","yuv420p","-c:a","aac","-b:a","112k","-movflags","+faststart","-shortest",str(output)]
+             "-vf",f"scale={WIDTH}:{HEIGHT}:flags=bilinear","-filter_threads","1","-c:v","libx264","-threads","1",
+             "-preset","ultrafast","-tune","zerolatency","-x264-params","ref=1:bframes=0:rc-lookahead=0:sync-lookahead=0","-crf","21","-pix_fmt","yuv420p","-c:a","aac","-b:a","112k","-movflags","+faststart","-shortest",str(output)]
         proc=subprocess.Popen(cmd,stdin=subprocess.PIPE,stdout=subprocess.DEVNULL)
         try:
             elapsed=0.0
@@ -106,10 +108,10 @@ def render(ep, destination: Path, progress=lambda stage:None):
         finally:
             if proc.poll() is None:
                 proc.kill();proc.wait()
-        probe=subprocess.run([get_ffmpeg_exe(),"-hide_banner","-i",str(output),"-t","0.2","-f","null","-"],
+        probe=subprocess.run([get_ffmpeg_exe(),"-hide_banner","-threads","1","-filter_threads","1","-i",str(output),"-t","0.2","-f","null","-"],
                              capture_output=True,text=True,timeout=25)
-        if probe.returncode or not all(s in probe.stderr for s in ("1080x1920","Video: h264","Audio: aac")):
+        if probe.returncode or not all(s in probe.stderr for s in (f"{WIDTH}x{HEIGHT}","Video: h264","Audio: aac")):
             raise RuntimeError("The finished episode failed its picture or sound check.")
         os.replace(work/"cover.jpg",poster)
         os.replace(output,movie)
-    return {"seconds":round(seconds,2),"width":1080,"height":1920,"fps":FPS}
+    return {"seconds":round(seconds,2),"width":WIDTH,"height":HEIGHT,"fps":FPS}
