@@ -1,5 +1,7 @@
 """Hindi serial editor for the existing Story Studio and Video Studio."""
 import hashlib
+import asyncio
+import re
 import json
 import shutil
 import subprocess
@@ -19,103 +21,165 @@ from backend.voice_generator import get_ffmpeg_exe
 series_router = APIRouter()
 TITLE = "जामुन वाला दोस्त"
 PARTS = [
-("दाँतों वाला पत्थर", [
-"चीकू ने आँखें मलकर नीचे देखा। अरे, नदी का वो पत्थर अभी छींक कर हिला क्या?",
-"मैना मीठी ने चोंच से पत्ता उठाया। पत्थर की दो पीली आँखें सीधे उन्हें देख रही थीं।",
-"चीकू की पूँछ डर से डाल पर लिपट गई। तभी नीचे से आवाज़ आई, मुझे गुदगुदी हो रही है!",
-"एक मगरमच्छ ने नाक से पत्ता झाड़ा। मैं मन्नू हूँ। सुबह से बस एक मीठी खुशबू का पीछा कर रहा हूँ।",
-"चीकू ने एक पका जामुन तोड़ा और नीचे झुका। अरे दोस्त, मुँह खोलो!",
-"जामुन सीधा मन्नू की जीभ पर गिरा। उसने आँखें मींचीं। अरे वाह! एक और मिलेगा?",
-"चीकू हँसा। पहले गुठली निकालो महाराज! मन्नू ने फूँक मारी। गुठली जा गिरी हाथी की सूँड़ में।",
-"गज्जू ने गहरी साँस खींची। मीठी चिल्लाई, सब अपनी अपनी डाल पकड़ लो!"]),
-("गज्जू की छींक",[
-"गज्जू की छींक से पूरी डाल हिली। बीस जामुन गिरे और उनके साथ गिरा मीठी का घोंसला!",
-"चीकू ने छलाँग लगाई। उसकी उँगलियों से बस एक तिनका छूटा। घोंसला पानी की तरफ़ गिरने लगा।",
-"मन्नू झट से पलटा। छपाक! घोंसला उसकी चौड़ी पीठ पर आ टिका।",
-"मीठी ने झाँककर गिना। एक, दो… तीसरा अंडा कहाँ है? उसकी आवाज़ काँप गई।",
-"गज्जू ने सूँड़ पानी में डाली। मन्नू बोला, धीरे भाई! लहर उठी तो बाकी दोनों भी जाएँगे।",
-"चीकू ने अपनी पूँछ सीधी की। तभी किसी ने उस पर बहुत हल्की सी थपकी दी।",
-"नन्ही चींटी बिंदु चिल्ला रही थी, इधर देखो! तीसरा अंडा दो पत्तों के बीच अटका है।",
-"चीकू ने हाथ बढ़ाया ही था कि हवा चली। पत्ता धीरे धीरे फटने लगा।"]),
-("छोटी सी कप्तान",[
-"अंडा खिसक रहा था। बिंदु ने चीकू की उँगली काटी। अरे! मुझे काट क्यों रही हो?",
-"नीचे देखो जनाब! अपने लाल गमछे का झूला बना लो। बिंदु ने दोनों छोर दिखाए।",
-"चीकू ने झट से गाँठ खोली। एक कोना गज्जू ने थामा और दूसरा चीकू ने दाँतों में दबाया।",
-"पत्ता फटा। सबने साँस रोक ली। अंडा लाल कपड़े पर गिरा और धीरे से बीच में लुढ़क गया।",
-"मीठी ने तीनों अंडों को पंखों में समेटा। फिर उसने बिंदु को सलाम किया। कप्तान जी, शुक्रिया!",
-"मन्नू किनारे आया। चीकू ने उसकी नाक थपथपाई। कल इसी वक्त यहीं मिलोगे?",
-"मन्नू ने हामी भरी। फिर एक जामुन पत्ते में बाँधकर बोला, ये मेरी घरवाली नीरा के लिए।",
-"घर पहुँचा तो पत्ते में एक छेद था। नीरा ने पूछा, मेरे लिए खाली पत्ता लाए हो?"]),
-("नीरा का सवाल",[
-"मन्नू ने खाली पत्ता उलटा। फिर सिर खुजलाया। पीछे से हँसी आई। ज़रा अपनी पीठ तो देखो!",
-"जामुन उसकी पूँछ के पास अटका था। नीरा ने उसे उठाया और ज़रा सा चखा।",
-"इतना मीठा! ये तुमने कहाँ से खरीदा? मन्नू बोला, दोस्ती की दुकान से। वहाँ पैसे नहीं लगते।",
-"अगली सुबह से चीकू हर दिन दो पत्तों की पोटली बाँधता। एक मन्नू की और एक नीरा की।",
-"दोनों दोस्त नदी के मोड़ पर बैठकर देर तक बातें करते। कभी सूरज भी उनसे पहले घर चला जाता।",
-"नीरा अकेली खाना लगाती और दूसरी थाली ढक देती। एक शाम उसने वो थाली हटा ली।",
-"मन्नू ने पूछा, नाराज़ हो? नीरा बोली, तुम्हारी हर बात में अब बस वही बंदर होता है।",
-"फिर उसने जामुन की गुठली घुमाते हुए पूछा, रोज़ इतने मीठे फल खाने वाले का दिल कितना मीठा होगा?"]),
-("एक बुरी ज़िद",[
-"मन्नू की हँसी थम गई। नीरा, ये कैसी बात हुई? चीकू मेरा सबसे अच्छा दोस्त है।",
-"नीरा ने मुँह फेर लिया। तो फिर जाओ उसी के पास। मेरे लिए उसका दिल ला सकते हो?",
-"मन्नू बाहर आ गया। पानी में अपना चेहरा देखा। उसे याद आया कैसे चीकू ने उसे पहला जामुन दिया था।",
-"सुबह चीकू ने देखा, मन्नू की नाक पर जामुन रखा था और उसे खबर तक नहीं थी।",
-"क्या हुआ दोस्त? मन्नू ने नज़रें चुराईं। नीरा ने तुम्हें खाने पर बुलाया है। आज हमारे घर चलोगे?",
-"चीकू ने नीचे पानी देखा। मुझे तैरना नहीं आता। मन्नू ने पीठ आगे कर दी। मैं हूँ ना।",
-"मीठी ने चीकू का गमछा खींचा। जब तुम्हारा दोस्त बोल रहा था, उसने तुम्हारी तरफ़ देखा तक नहीं।",
-"चीकू एक पल रुका। तभी मन्नू ने कहा, भरोसा नहीं है क्या?"]),
-("किनारा दूर हुआ",[
-"चीकू ने मन्नू की आँखों में देखा। भरोसा है, तभी तो आ रहा हूँ। और वो उसकी पीठ पर बैठ गया।",
-"गज्जू ने सूँड़ उठाकर विदा दी। मीठी ऊपर उड़ती रही। नीचे नदी में दो परछाइयाँ एक हो गईं।",
-"चीकू ने पानी में उँगली घुमाई। अरे, तुम्हारे घर में दरवाज़े की घंटी कैसे बजती है?",
-"हर बार मन्नू इस बात पर हँसता। आज उसकी पूँछ भी चुप थी।",
-"चीकू ने पोटली खोली। नीरा के लिए सबसे बड़े जामुन लाया हूँ। देखो, एक भी खट्टा नहीं है।",
-"मन्नू की चाल धीमी पड़ गई। पोटली से एक फल लुढ़का। उसने उसे पकड़ने की कोशिश तक नहीं की।",
-"बीच नदी में मन्नू अचानक रुक गया। चीकू उसके गले से लिपट गया। अरे भाई, क्या हुआ?",
-"मन्नू की आँख भर आई। चीकू, मेरे घर पर तुम्हारे लिए कोई दावत नहीं है।"]),
-("बीच नदी का सच",[
-"दावत नहीं है? तो हम कहाँ जा रहे हैं? चीकू ने धीरे से अपनी पकड़ कस ली।",
-"मन्नू ने सिर झुका लिया। नीरा तुम्हारा दिल खाना चाहती है। मैंने तुमसे झूठ बोला है।",
-"चीकू के हाथ से पोटली छूट गई। उसे अपना पेड़ दूर एक हरे बिंदु जैसा दिख रहा था।",
-"वो चिल्लाना चाहता था। मगर उसे बिंदु की बात याद आई। पहले देखो, फिर सोचो, फिर हाथ बढ़ाओ।",
-"उसने एक लंबी साँस ली। पानी की चाल देखी। और फिर अपने खाली गमछे की गाँठ देखी।",
-"अचानक उसने माथा पीट लिया। अरे मन्नू! इतनी ज़रूरी बात तुमने पहले क्यों नहीं बताई?",
-"मन्नू ने गर्दन घुमाई। तुम्हें डर नहीं लग रहा? चीकू बोला, डर तो इस बात का है कि नीरा क्या कहेगी!",
-"मैं तो अपना दिल… चीकू ने पेड़ की तरफ़ इशारा किया। उसे वहीं छोड़ आया हूँ!"]),
-("दिल की रखवाली",[
-"मन्नू ने आँखें झपकाईं। दिल पेड़ पर? चीकू बोला, हाँ भाई, ऊपर वाली खोखली डाल में।",
-"दिन भर उछलता हूँ। कहीं गिर जाए तो? इसलिए उसे मीठी की रखवाली में छोड़ देता हूँ।",
-"मन्नू ने पेड़ को देखा। मगर आज सुबह तो तुमने कुछ रखा ही नहीं। मैं वहीं था।",
-"चीकू ने गला साफ़ किया। तुम तो अपनी नाक पर रखे जामुन को भी नहीं देख पाए थे!",
-"मन्नू ने अपनी नाक देखी। हाँ, ये बात तो सही है। वो धीरे धीरे वापस मुड़ने लगा।",
-"तभी मीठी ऊपर से आ गई। चीकू चिल्लाया, मीठी! मेरी सबसे प्यारी चीज़ सुरक्षित है ना?",
-"मीठी ने नीचे देखा। चीकू आँख मार रहा था। उसने चोंच खोली और फिर तुरंत बंद कर ली।",
-"मन्नू ने पानी में पैर रोक दिए। मीठी, बताओ तो सही, डाल में क्या रखा है?"]),
-("आखिरी छलाँग",[
-"मीठी ने कहा, जो रखा है वो सिर्फ़ चीकू निकाल सकता है। जल्दी आओ, डाल टूट रही है!",
-"मन्नू तेज़ तैरने लगा। चीकू ने पंजे टिकाए। डाल पास आती गई। बस एक छलाँग और!",
-"पहली बार चीकू का हाथ फिसला। उसके पैर पानी को छू गए। उसने झट से पूँछ डाल पर लपेटी।",
-"गज्जू ने सूँड़ बढ़ाई। चीकू उस पर पैर रखकर ऊपर चढ़ गया। उसकी साँस फूल रही थी।",
-"मन्नू ने नीचे से आवाज़ लगाई, दोस्त, अब दिल ले आओ। नीरा इंतज़ार कर रही होगी।",
-"चीकू ने अपना हाथ सीने पर रखा। धक धक सुन रहे हो? दिल तो पूरे रास्ते यहीं था।",
-"मन्नू का चेहरा उतर गया। तुमने मुझसे झूठ बोला? चीकू बोला, तुमने मुझे क्या कहकर बुलाया था?",
-"पानी में दो जामुन तैरते हुए आए। मन्नू ने उन्हें देखा और पहली बार खाली हाथ घर लौटा।"]),
-("सबसे मीठी चीज़",[
-"नीरा ने पूछा, तुम्हारा दोस्त कहाँ है? मन्नू बोला, अपने पेड़ पर है। और आज मैंने एक दोस्त खो दिया।",
-"उसने पूरी बात बताई। नीरा की आँखें झुक गईं। मुझे तुम्हारे साथ वक्त चाहिए था। मैंने कैसी ज़िद कर दी।",
-"सुबह दोनों किनारे आए। मन्नू ने दूर से कहा, चीकू, मुझे उसी वक्त मना कर देना चाहिए था।",
-"नीरा बोली, गलती मेरी भी थी। चीकू नीचे नहीं उतरा। बोला, माफ़ी सुन ली। भरोसे को वक्त लगेगा।",
-"कुछ दिन बाद नदी किनारे एक नन्हा पौधा उगा। गज्जू ने उसे देखा और अपनी सूँड़ पकड़ ली।",
-"बिंदु हँसी। अरे, ये उसी जामुन की गुठली है! सबकी हँसी से पूरा किनारा गूँज उठा।",
-"चीकू ने पौधे पर पानी डाला। उस दिन डर तो मुझे भी लगा था। बस मैंने डर को फैसला नहीं करने दिया।",
-"मीठी ने बच्चों से पूछा, तो पहले क्या करोगे? सब बोले, गहरी साँस लेंगे, सोचेंगे, फिर कदम बढ़ाएँगे!"])
+  [
+    "दाँतों वाला पत्थर",
+    [
+      "चीकू ने आँखें मलकर नीचे देखा। अरे, नदी का वो पत्थर अभी छींक कर हिला क्या?",
+      "मैना मीठी ने चोंच से पत्ता उठाया। पत्थर की दो पीली आँखें सीधे उन्हें देख रही थीं।",
+      "चीकू की पूँछ डर से डाल पर लिपट गई। नीचे उस पत्थर की नाक पर एक पत्ता गुदगुदी कर रहा था।",
+      "पत्ता हटते ही मन्नू मगरमच्छ दिखा। जामुन की मीठी खुशबू उसे दूर से खींच लाई थी।",
+      "चीकू ने सबसे पका जामुन तोड़ा और झुककर निशाना लगाया। मन्नू ने झट से मुँह खोल लिया।",
+      "जामुन सीधा उसकी जीभ पर गिरा। मिठास ऐसी कि उसकी आँखें बंद हो गईं और पूँछ खुशी से नाचने लगी।",
+      "मन्नू ने गुठली को फूँक मारकर उड़ाया। और वो जा फँसी किनारे खड़े गज्जू हाथी की सूँड़ में!",
+      "गज्जू की सूँड़ फड़की। मीठी ने डाल कसकर पकड़ ली। अब आने वाली थी जंगल की सबसे बड़ी छींक!"
+    ]
+  ],
+  [
+    "गज्जू की छींक",
+    [
+      "गज्जू की छींक से पूरी डाल हिली। बीस जामुन गिरे और उनके साथ गिरा मीठी का घोंसला!",
+      "चीकू ने छलाँग लगाई। उसकी उँगलियों से बस एक तिनका छूटा। घोंसला पानी की तरफ़ गिरने लगा।",
+      "मन्नू झट से पलटा। छपाक! घोंसला उसकी चौड़ी पीठ पर आ टिका।",
+      "मीठी ने झाँककर अंडे गिने। एक... दो... बस दो! तीसरे अंडे का कहीं नामोनिशान नहीं था।",
+      "गज्जू ने सूँड़ पानी में डाली। मन्नू ने फौरन उसे रोका। एक लहर बाकी अंडों को भी बहा सकती थी।",
+      "चीकू ने अपनी पूँछ सीधी की। तभी किसी ने उस पर बहुत हल्की सी थपकी दी।",
+      "नन्ही बिंदु चींटी पूँछ पर चढ़कर इशारा कर रही थी। तीसरा अंडा दो पत्तों के बीच अटका था।",
+      "चीकू ने हाथ बढ़ाया ही था कि हवा चली। पत्ता धीरे धीरे फटने लगा।"
+    ]
+  ],
+  [
+    "छोटी सी कप्तान",
+    [
+      "अंडा खिसकने लगा। चीकू हड़बड़ी में उसे पकड़ने ही वाला था कि बिंदु ने उसकी उँगली पर चुटकी काटी।",
+      "बिंदु ने उसके केसरिया गमछे के दोनों छोर खींचे। चीकू समझ गया। कपड़े का झूला बन सकता था!",
+      "चीकू ने झट से गाँठ खोली। एक कोना गज्जू ने थामा और दूसरा चीकू ने दाँतों में दबाया।",
+      "पत्ता फटा। सबने साँस रोक ली। अंडा केसरिया कपड़े पर गिरा और धीरे से बीच में लुढ़क गया।",
+      "मीठी ने तीनों अंडों को पंखों में समेटा। फिर सिर झुकाकर उस नन्ही सी कप्तान को सलाम किया।",
+      "मन्नू किनारे आया। चीकू ने उसकी नाक थपथपाई और अगले दिन फिर मिलने का इशारा किया।",
+      "मन्नू ने खुशी से सिर हिलाया। फिर अपनी पत्नी नीरा के लिए एक मोटा सा जामुन पत्ते में बाँध लिया।",
+      "लेकिन घर पहुँचकर पोटली खुली तो नीरा की भौंहें उठ गईं। पत्ते में एक गोल छेद था और जामुन गायब!"
+    ]
+  ],
+  [
+    "नीरा का सवाल",
+    [
+      "मन्नू ने खाली पत्ता उलटा और सिर खुजलाया। तभी नीरा की नज़र उसकी पीठ पर पड़ी।",
+      "जामुन उसकी पूँछ के पास अटका था। नीरा ने उसे उठाया और ज़रा सा चखा।",
+      "नीरा को इतना मीठा जामुन पहले कभी नहीं मिला था। अब उसे भी चीकू के अगले तोहफ़े का इंतज़ार था।",
+      "अगली सुबह से चीकू हर दिन दो पत्तों की पोटली बाँधता। एक मन्नू की और एक नीरा की।",
+      "दोनों दोस्त नदी के मोड़ पर जामुन उछालकर पकड़ते रहते। कभी तो सूरज भी उनसे पहले घर चला जाता।",
+      "नीरा अकेली खाना लगाती और दूसरी थाली ढक देती। एक शाम उसने वो थाली हटा ली।",
+      "मन्नू ने उसका उदास चेहरा देखा। नीरा को अब लगने लगा था कि उसके दोस्त ने उसकी जगह ले ली है।",
+      "गुठली घुमाते हुए नीरा के मन में एक अजीब खयाल आया। इतने मीठे फल खाने वाले का दिल कितना मीठा होगा?"
+    ]
+  ],
+  [
+    "एक बुरी ज़िद",
+    [
+      "नीरा की अजीब इच्छा जानकर मन्नू की हँसी गायब हो गई। चीकू तो उसका सबसे प्यारा दोस्त था।",
+      "मगर नीरा ज़िद पर अड़ गई। उसे अब जामुन की जगह चीकू का दिल चाहिए था।",
+      "मन्नू बाहर आ गया। पानी में अपना चेहरा देखा। उसे याद आया कैसे चीकू ने उसे पहला जामुन दिया था।",
+      "सुबह चीकू ने देखा, मन्नू की नाक पर जामुन रखा था और उसे खबर तक नहीं थी।",
+      "मन्नू ने नज़रें चुराते हुए चीकू को घर की दावत का न्योता दिया। उसके पंजे काँप रहे थे।",
+      "चीकू तैरना नहीं जानता था। पानी की गहराई देखकर वो पीछे हटा तो मन्नू ने अपनी पीठ आगे कर दी।",
+      "मीठी ने चीकू का गमछा खींचा। उसने गौर किया था कि आज मन्नू अपने दोस्त से आँखें चुरा रहा था।",
+      "एक तरफ़ मीठी की चेतावनी थी और दूसरी तरफ़ मन्नू की फैली हुई पीठ। चीकू का पैर हवा में ही रुक गया।"
+    ]
+  ],
+  [
+    "किनारा दूर हुआ",
+    [
+      "आखिर दोस्त पर भरोसा जीत गया। चीकू ने गमछा कसकर बाँधा और मन्नू की पीठ पर बैठ गया।",
+      "गज्जू ने सूँड़ उठाकर विदा दी। मीठी ऊपर उड़ती रही। नीचे नदी में दो परछाइयाँ एक हो गईं।",
+      "चीकू ने पानी में उँगली घुमाई और बुलबुलों से मन्नू की नाक पर बड़ी सी मूँछ बना दी।",
+      "इस खेल पर मन्नू हमेशा लोटपोट हो जाता था। आज उसकी पूँछ तक नहीं हिली।",
+      "चीकू ने अपनी पोटली खोली। नीरा के लिए वो पूरे पेड़ से चुनकर सबसे मीठे जामुन लाया था।",
+      "मन्नू की चाल धीमी पड़ गई। पोटली से एक फल लुढ़का। उसने उसे पकड़ने की कोशिश तक नहीं की।",
+      "बीच नदी में मन्नू अचानक रुक गया। झटके से चीकू आगे खिसका और उसके गले से लिपट गया।",
+      "मन्नू की आँख भर आई। अब उससे झूठ का बोझ नहीं सँभला। उसने मान लिया कि घर पर कोई दावत नहीं थी।"
+    ]
+  ],
+  [
+    "बीच नदी का सच",
+    [
+      "दावत के बहाने मन्नू उसे कहाँ ले जा रहा था? चीकू की पकड़ कस गई और पूँछ पानी में डूब गई।",
+      "सिर झुकाकर मन्नू ने नीरा की ज़िद का राज़ खोल दिया। उसे जामुन नहीं, चीकू का दिल चाहिए था।",
+      "चीकू के हाथ से पोटली छूट गई। उसे अपना पेड़ दूर एक हरे बिंदु जैसा दिख रहा था।",
+      "डर के मारे चीकू का गला सूख गया। तभी उसे याद आया कि बिंदु ने कैसे अंडे को बचाया था।",
+      "उसने एक लंबी साँस ली। पानी की चाल देखी। और फिर अपने खाली गमछे की गाँठ देखी।",
+      "अचानक उसकी आँखों में चमक लौट आई। उसने ऐसे माथा पीटा जैसे कोई बहुत ज़रूरी चीज़ घर भूल आया हो।",
+      "मन्नू ने गर्दन घुमाई। चीकू ने खाली गमछा खोलकर दिखाया और बड़ी मासूमियत से कंधे उचका दिए।",
+      "फिर उसने पेड़ की ओर इशारा किया। उसकी चाल बड़ी अनोखी थी। उसने मन्नू को यकीन दिलाया कि उसका दिल पेड़ पर रह गया था!"
+    ]
+  ],
+  [
+    "दिल की रखवाली",
+    [
+      "मन्नू ने हैरानी से पलकें झपकाईं। चीकू ने दूर पेड़ की सबसे ऊँची खोखली डाल की तरफ़ उँगली उठाई।",
+      "चीकू का बहाना था कि उछलते वक्त दिल गिर सकता था। इसलिए मीठी ही उसकी रखवाली करती थी।",
+      "मन्नू को शक हुआ। सुबह वो पेड़ के नीचे ही था। उसने चीकू को कुछ रखते हुए तो देखा नहीं था।",
+      "चीकू ने उसकी नाक थपथपाई। सुबह वहाँ रखा जामुन भी तो मन्नू को दिखाई नहीं दिया था!",
+      "मन्नू ने अपनी नाक देखने की कोशिश की। आँखें भेंगी हुईं और फिर वो धीरे धीरे किनारे की ओर मुड़ गया।",
+      "तभी मीठी ऊपर से गुज़री। चीकू ने सीने पर हाथ रखा और फिर खोखली डाल की तरफ़ इशारा किया।",
+      "मीठी ने नीचे झाँका। चीकू ने उसे आँख मारी तो वो भी समझ गई कि उसका दोस्त मुश्किल में है।",
+      "मन्नू फिर रुक गया। उसकी नज़र अब मीठी पर थी। ज़रा सी चूक और चीकू की सारी चाल खुल जाती!"
+    ]
+  ],
+  [
+    "आखिरी छलाँग",
+    [
+      "मीठी फौरन डाल पर उतरी और उसे ज़ोर से हिलाने लगी। मन्नू को लगा कि डाल बस टूटने ही वाली है!",
+      "मन्नू तेज़ तैरने लगा। चीकू ने पंजे टिकाए। डाल पास आती गई। बस एक छलाँग और!",
+      "पहली बार चीकू का हाथ फिसला। उसके पैर पानी को छू गए। उसने झट से पूँछ डाल पर लपेटी।",
+      "गज्जू ने सूँड़ बढ़ाई। चीकू उस पर पैर रखकर ऊपर चढ़ गया। उसकी साँस फूल रही थी।",
+      "नीचे मन्नू ने उम्मीद से पंजे फैला दिए। उसे अभी भी उस खोखली डाल से दिल निकलने का इंतज़ार था।",
+      "चीकू ने सीने पर हाथ रखा। उसका दिल धकधक कर रहा था। भला कोई दिल पेड़ पर छोड़ सकता है?",
+      "मन्नू का चेहरा उतर गया। आज अपने दोस्त को धोखा देने की वजह से उसे भी धोखा खाना पड़ा था।",
+      "पानी में दो जामुन तैरते हुए आए। मन्नू ने उन्हें देखा और पहली बार खाली हाथ घर लौटा।"
+    ]
+  ],
+  [
+    "सबसे मीठी चीज़",
+    [
+      "उस शाम मन्नू घर पहुँचा तो नीरा ने पीछे झाँका। वहाँ कोई नहीं था। मन्नू अपने सबसे अच्छे दोस्त को खो चुका था।",
+      "पूरी बात जानकर नीरा की आँखें झुक गईं। उसे मन्नू के साथ थोड़ा समय चाहिए था और उसने कैसी भयानक ज़िद कर दी थी!",
+      "सुबह दोनों किनारे आए। मन्नू ने सिर झुकाकर माफ़ी माँगी। उसे पहले ही दिन गलत बात मानने से इनकार कर देना चाहिए था।",
+      "नीरा ने भी माफ़ी माँगी। चीकू ने सिर हिलाया मगर नीचे नहीं उतरा। टूटे भरोसे को जुड़ने में वक्त लगता है।",
+      "कुछ दिन बाद नदी किनारे एक नन्हा पौधा उगा। गज्जू ने उसे देखा और अपनी सूँड़ पकड़ ली।",
+      "बिंदु ने मिट्टी कुरेदी तो वही गुठली दिखी जो गज्जू की सूँड़ में फँसी थी। गज्जू ने सूँड़ के पीछे अपनी मुस्कान छिपा ली।",
+      "चीकू ने पौधे को पानी दिया। उस दिन बीच नदी में उसे भी डर लगा था। मगर उसने डर को फैसला नहीं करने दिया।",
+      "तो बच्चो, मुसीबत आए तो चीकू की तरह पहले गहरी साँस लो, फिर सोचो और समझदारी से कदम उठाओ।"
+    ]
+  ]
 ]
-
 
 @series_router.get("/hindi-studio.js")
 def editor():
     payload=json.dumps(PARTS,ensure_ascii=False)
     return Response(EDITOR.replace("__STORY__",payload),media_type="text/javascript")
+
+
+def narrate(source,lines,seconds):
+    import edge_tts
+    output=source.with_name("spoken.mp4")
+    audio=source.with_suffix(".mp3")
+    async def record():
+        voice=edge_tts.Communicate(" ".join(lines),voice="hi-IN-SwaraNeural")
+        await asyncio.wait_for(voice.save(str(audio)),timeout=55)
+    try:
+        asyncio.run(record())
+        cmd=[get_ffmpeg_exe(),"-hide_banner","-nostdin"]
+        probe=subprocess.run(cmd+["-i",str(audio),"-f","null","-"],capture_output=True,text=True,timeout=10,check=True)
+        h,m,t=re.findall(r"time=(\d+):(\d+):([\d.]+)",probe.stderr)[-1]
+        speed=(3600*int(h)+60*int(m)+float(t))/(seconds-.6)
+        if not .5<=speed<=2:
+            raise ValueError("Unexpected audio duration")
+        subprocess.run(cmd+["-i",str(source),"-i",str(audio),"-map","0:v:0","-map","1:a:0",
+            "-c:v","copy","-af",f"atempo={speed},apad","-c:a","aac","-t",str(seconds),
+            "-movflags","+faststart",str(output)],capture_output=True,timeout=40,check=True)
+        output.replace(source)
+    except Exception as exc:
+        raise HTTPException(503,"Hindi narration failed. No video saved. Retry later.") from exc
 
 
 @series_router.post("/api/hindi/import",dependencies=[Depends(require_auth)])
@@ -140,10 +204,14 @@ def import_part(part:int=Form(...),movie:UploadFile=File(...),cover:UploadFile=F
         if not (50<=seconds<=70 and w>=720 and abs(w/h-9/16)<.01):
             raise HTTPException(422,"Choose a 50–70 second vertical MP4, at least 720 × 1280.")
         check=subprocess.run([get_ffmpeg_exe(),"-hide_banner","-threads","1","-i",str(source),"-t","1","-f","null","-"],capture_output=True,text=True,timeout=30)
-        if check.returncode or "Video: h264" not in check.stderr or "Audio: aac" not in check.stderr:
-            raise HTTPException(422,"Export H.264 MP4 with AAC narration.")
+        if check.returncode or "Video: h264" not in check.stderr:
+            raise HTTPException(422,"Export H.264 MP4.")
+        narrate(source,lines,seconds)
         with source.open('rb') as stream:
-            digest=hashlib.file_digest(stream,'sha256').hexdigest()
+            hasher=hashlib.sha256()
+            for chunk in iter(lambda:stream.read(1048576),b''):
+                hasher.update(chunk)
+            digest=hasher.hexdigest()
         folder=settings.generated_dir/"videos"/digest
         folder.mkdir(exist_ok=True)
         thumb=folder/"cover.jpg"
@@ -172,7 +240,7 @@ function mount(){
  if(!header||document.getElementById('hindi-series'))return;
  const card=document.createElement('section');
  card.className='card';card.id='hindi-series';card.style.marginBottom='20px';
- card.innerHTML='<h3>जामुन वाला दोस्त · Hindi series</h3><p>10 parts · 8 shots per part · 56–64 seconds</p><select aria-label="Story part"></select><ol style="line-height:1.75"></ol><button class="btn btn-primary" id="shot-copy">Copy shot prompts</button> <a href="https://flow.google.com/project/28d423fa-1cf8-4bc7-b81c-405238025bbf" target="_blank" rel="noopener">Open Flow</a><p>Choose the finished vertical MP4 with Hindi audio. Pause on a frame to create its cover.</p><input type="file" accept="video/mp4"><div><video controls playsinline style="max-height:330px;max-width:46%"></video> <canvas width="720" height="1280" style="max-height:330px;max-width:46%"></canvas></div><button id="cover" disabled>Use this frame</button> <button id="save" disabled>Save to Video Studio</button> <a id="download" hidden>Download cover</a><p role="status"></p>';
+ card.innerHTML='<h3>जामुन वाला दोस्त · Hindi series</h3><p>10 parts · 8 shots per part · 56–64 seconds</p><select aria-label="Story part"></select><ol style="line-height:1.75"></ol><button class="btn btn-primary" id="shot-copy">Copy shot prompts</button> <a href="https://flow.google.com/project/28d423fa-1cf8-4bc7-b81c-405238025bbf" target="_blank" rel="noopener">Open Flow</a><p>Choose a 50–70 s vertical H.264 MP4. Saving replaces ALL sound with one Hindi narrator (Swara). Review the suggested cover or pause to choose another.</p><input type="file" accept="video/mp4"><div><video controls playsinline style="max-height:330px;max-width:46%"></video> <canvas width="720" height="1280" style="max-height:330px;max-width:46%"></canvas></div><button id="cover" disabled>Use this frame</button> <button id="save" disabled>Save to Video Studio</button> <a id="download" hidden>Download cover</a><p role="status"></p>';
  header.closest('.card').before(card);
  const get=q=>card.querySelector(q),choose=get('select'),movie=get('video'),canvas=get('canvas'),status=get('[role=status]'),upload=get('input');
  let url,poster;
@@ -186,22 +254,26 @@ function mount(){
  }
  choose.onchange=reset;reset();
  get('#shot-copy').onclick=async()=>{
- const design='Vertical 9:16, 8 seconds. Original cinematic Indian 3D animal folktale. Keep the same designs across shots: Chiku chestnut macaque cream muzzle and saffron scarf, Mannu olive mugger crocodile with yellow jaw, Neera deep teal crocodile, Meethi black myna with yellow eye patch, Gajju grey Indian elephant, Bindu tiny red ant. Only show the animals involved in this beat. Animate physical contact with props, direction of gaze, changes in expression and weight shifts. Natural Hindi narration for description, precise lip sync for direct speech, silent listeners react, no written text.';
+ const design='Vertical 9:16, 8 seconds. Original cinematic Indian 3D animal folktale. Keep the same designs across shots: Chiku chestnut macaque cream muzzle and saffron scarf, Mannu olive mugger crocodile with yellow jaw, Neera deep teal crocodile, Meethi black myna with yellow eye patch, Gajju grey Indian elephant, Bindu tiny red ant. Only show the animals involved in this beat. Animate physical contact with props, direction of gaze, changes in expression and weight shifts. Silent visual acting only. No talking, no lip sync, no voice, no written text. Convey intent with gestures and eye contact. Hindi text is action context only.';
  await navigator.clipboard.writeText(parts[choose.value][1].map((s,i)=>design+' Shot '+(i+1)+'. '+s).join('\n\n'));status.textContent='Eight prompts copied. Use one per shot in Flow.'};
  upload.onchange=()=>{const file=upload.files[0];if(!file)return;if(url)URL.revokeObjectURL(url);poster=null;get('#download').hidden=true;get('#save').disabled=true;url=URL.createObjectURL(file);movie.src=url};
- movie.onloadeddata=()=>{get('#cover').disabled=false};
+ movie.onloadeddata=()=>{
+   const file=upload.files[0];
+   movie.onseeked=()=>{movie.onseeked=null;if(file===upload.files[0]){get('#cover').disabled=false;get('#cover').click()}};
+   movie.currentTime=movie.duration*([5,2,3,1,4,2,7,4,3,5][+choose.value]+.5)/8;
+ };
  get('#cover').onclick=()=>{
  movie.pause();const c=canvas.getContext('2d');c.drawImage(movie,0,0,720,1280);
  const g=c.createLinearGradient(0,760,0,1280);g.addColorStop(0,'transparent');g.addColorStop(1,'#081529');c.fillStyle=g;c.fillRect(0,760,720,520);
- c.fillStyle='#ffd46a';c.font='bold 45px sans-serif';c.fillText('जामुन वाला दोस्त   •   भाग '+(+choose.value+1),38,1000,640);
+ c.fillStyle='#ffd46a';c.font='bold 45px sans-serif';c.fillText('जामुन वाला दोस्त   •   Part '+(+choose.value+1),38,1000,640);
  c.fillStyle='white';c.font='bold 70px sans-serif';c.fillText(parts[choose.value][0],38,1110,640);
  const link=get('#download');link.href=canvas.toDataURL('image/jpeg',.93);link.download='Jamun-'+(+choose.value+1)+'.jpg';link.hidden=false;
  canvas.toBlob(blob=>{poster=blob;get('#save').disabled=false},'image/jpeg',.93)};
  get('#save').onclick=async()=>{
  const f=new FormData();f.append('part',+choose.value+1);f.append('movie',upload.files[0]);f.append('cover',poster,'cover.jpg');
- get('#save').disabled=true;status.textContent='Checking video…';
+ choose.disabled=upload.disabled=get('#save').disabled=true;status.textContent='Adding Hindi narration…';
  try{const r=await fetch('/api/hindi/import',{method:'POST',body:f});const data=await r.json();status.textContent=r.ok?'Saved. Open Video Studio and refresh to review before uploading.':data.detail}
- catch{status.textContent='Check Video Studio before retrying.'}finally{get('#save').disabled=false}};
+ catch{status.textContent='Check Video Studio before retrying.'}finally{choose.disabled=upload.disabled=get('#save').disabled=false}};
 }
 new MutationObserver(mount).observe(document.body,{subtree:true,childList:true});mount();
 })();
